@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="1600" version="1.3">
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+    <BuildActionEntries>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="13D2BB428D82D2450F3F095D" BuildableName="Paperfolio.app" BlueprintName="FlatlyApp" ReferencedContainer="container:Paperfolio.xcodeproj" /></BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="719185BDC7C901DB8FCF5D78" BuildableName="FlatlyUITests.xctest" BlueprintName="FlatlyUITests" ReferencedContainer="container:Paperfolio.xcodeproj" /></BuildActionEntry>
+    </BuildActionEntries>
+  </BuildAction>
+  <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES" codeCoverageEnabled="YES">
+    <MacroExpansion><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="13D2BB428D82D2450F3F095D" BuildableName="Paperfolio.app" BlueprintName="FlatlyApp" ReferencedContainer="container:Paperfolio.xcodeproj" /></MacroExpansion>
+    <Testables>
+      <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="719185BDC7C901DB8FCF5D78" BuildableName="FlatlyUITests.xctest" BlueprintName="FlatlyUITests" ReferencedContainer="container:Paperfolio.xcodeproj" /></TestableReference>
+      <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="02F3F98BB84607FB1CCA8213" BuildableName="PaperfolioTests.xctest" BlueprintName="PaperfolioTests" ReferencedContainer="container:Paperfolio.xcodeproj" /></TestableReference>
+      <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="FlatlyCoreTests" BuildableName="FlatlyCoreTests" BlueprintName="FlatlyCoreTests" ReferencedContainer="container:FlatlyCore" /></TestableReference>
+    </Testables>
+  </TestAction>
+  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" allowLocationSimulation="YES">
+    <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="13D2BB428D82D2450F3F095D" BuildableName="Paperfolio.app" BlueprintName="FlatlyApp" ReferencedContainer="container:Paperfolio.xcodeproj" /></BuildableProductRunnable>
+    <EnvironmentVariables><EnvironmentVariable key="FLATLY_UI_TESTING" value="0" isEnabled="YES" /></EnvironmentVariables>
+  </LaunchAction>
+  <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES">
+    <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="13D2BB428D82D2450F3F095D" BuildableName="Paperfolio.app" BlueprintName="FlatlyApp" ReferencedContainer="container:Paperfolio.xcodeproj" /></BuildableProductRunnable>
+  </ProfileAction>
+  <AnalyzeAction buildConfiguration="Debug" />
+  <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES" />
+</Scheme>
