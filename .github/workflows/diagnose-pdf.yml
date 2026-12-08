@@ -1,0 +1,83 @@
+name: Diagnose native PDF binding
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pdf-binding:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      FLATLY_SKIP_PENCILKIT: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare the simulator and Xcode project
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          if [[ -d /Applications/Xcode_26.6.app ]]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
+          xcodebuild -version | tee evidence/xcode.txt
+          version=$(awk '/^Xcode / {print $2}' evidence/xcode.txt)
+          [[ ${version%%.*} -ge 26 ]]
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('FlatlyCore/Sources/FlatlyCore/Export/PDFBinding.swift')
+          code = source.read_text()
+          marker = '        let edited = try restorePageProperties'
+          if marker in code:
+              source.write_text(code.replace(marker, '        try fm.copyItem(at: staged, to: directory.appendingPathComponent("diagnostic-staged.pdf"))\n' + marker, 1))
+          PY
+          bash scripts/generate-project.sh
+          xcrun simctl list devices available -j > evidence/devices.json
+          device=$(python3 - <<'PY'
+          import json
+          devices = json.load(open("evidence/devices.json"))["devices"]
+          versions = sorted((key for key in devices if "SimRuntime.iOS-" in key),
+                            key=lambda key: tuple(map(int, key.split("iOS-")[1].split("-"))), reverse=True)
+          print(next(d["udid"] for key in versions for d in devices[key] if d["name"].startswith("iPhone") and d["isAvailable"]))
+          PY
+          )
+          echo "PDF_DIAGNOSTIC_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+
+      - name: Run the PDF reorder and rotation test
+        run: |
+          set -euo pipefail
+          xcodebuild -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Debug \
+            -destination "platform=iOS Simulator,id=$PDF_DIAGNOSTIC_DEVICE" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            -derivedDataPath "$RUNNER_TEMP/pdf-derived" -resultBundlePath "$RUNNER_TEMP/pdf.xcresult" \
+            -only-testing:PaperfolioTests/PDFBindingTests/testReorderingNativePDFPreservesUnicodeTextAndRotation \
+            test > evidence/test.log 2>&1
+
+      - name: Export test attachments and diagnostics
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f evidence/test.log ]]; then
+            grep -Ein 'PDFBindingTests|XCTAssert|error:|TEST (SUCCEEDED|FAILED)' evidence/test.log \
+              | tail -100 > evidence/diagnostic.log || true
+            cat evidence/diagnostic.log
+          fi
+          result="$RUNNER_TEMP/pdf.xcresult"
+          if [[ -d "$result" ]]; then
+            if ! xcrun xcresulttool export attachments --path "$result" --output-path evidence/attachments; then
+              ditto -c -k --keepParent "$result" evidence/pdf-xcresult.zip
+            fi
+            xcrun xcresulttool get test-results summary --path "$result" > evidence/summary.json
+            jq -e '.passedTests + .failedTests == 1' evidence/summary.json
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paperfolio-pdf-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error

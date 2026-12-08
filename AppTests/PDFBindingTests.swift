@@ -207,6 +207,22 @@ final class PDFBindingTests: XCTestCase {
             XCTAssertEqual(try characters(on: index, in: original), title.filter { !$0.isWhitespace })
         }
         let result = try PDFBinding.write(inputs: [.init(url: source, pages: "3,1", rotation: 90)], title: "归档/副本", into: root)
+        let control = try XCTUnwrap(PDFDocument(url: source))
+        control.exchangePage(at: 0, withPageAt: 2)
+        control.exchangePage(at: 1, withPageAt: 2)
+        control.removePage(at: 2)
+        for index in 0..<control.pageCount { control.page(at: index)?.rotation = 90 }
+        let controlURL = root.appendingPathComponent("structural-control.pdf")
+        XCTAssertTrue(control.write(to: controlURL))
+        let stagedURL = root.appendingPathComponent("diagnostic-staged.pdf")
+        let evidence = [("binding-source.pdf", source), ("binding-output.pdf", result.url),
+                        ("binding-control.pdf", controlURL), ("binding-staged.pdf", stagedURL)]
+        for (name, file) in evidence where FileManager.default.fileExists(atPath: file.path) {
+            let attachment = XCTAttachment(data: try Data(contentsOf: file), uniformTypeIdentifier: "com.adobe.pdf")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         let bound = try XCTUnwrap(PDFDocument(url: result.url))
         XCTAssertEqual(result.pages, 2)
         XCTAssertGreaterThan(result.bytes, 0)
