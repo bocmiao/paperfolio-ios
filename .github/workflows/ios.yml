@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: paperfolio-ios-release
+  group: ${{ inputs.mode == 'package' && 'paperfolio-verified-package' || 'paperfolio-ios-release' }}
   cancel-in-progress: false
 
 jobs:
