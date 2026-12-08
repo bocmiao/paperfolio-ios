@@ -12,7 +12,9 @@ let package = Package(
         .target(name: "CQRCode", publicHeadersPath: "include"),
         .target(
             name: "FlatlyCore",
-            dependencies: ["CQRCode"]
+            dependencies: ["CQRCode"],
+            resources: [.copy("PDFBindingResources")],
+            linkerSettings: [.linkedFramework("JavaScriptCore")]
         ),
         .testTarget(
             name: "FlatlyCoreTests",
