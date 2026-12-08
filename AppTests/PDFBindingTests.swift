@@ -182,9 +182,9 @@ final class PDFBindingTests: XCTestCase {
                 (text as NSString).draw(at: CGPoint(x: 25, y: 40), withAttributes: [.font: font])
             }
         }
-        // PDFKit may insert layout whitespace between CJK glyphs when extracting a rotated page.
+        // PDFKit can extract 乙 as its Unicode-compatible Kangxi radical ⼄ and add layout whitespace.
         func characters(on index: Int, in document: PDFDocument) throws -> String {
-            try XCTUnwrap(document.page(at: index)?.string).filter { !$0.isWhitespace }
+            try XCTUnwrap(document.page(at: index)?.string).precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
         }
         let original = try XCTUnwrap(PDFDocument(url: source))
         for (index, title) in titles.enumerated() {

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import ImageIO
 import Vision
@@ -18,19 +19,10 @@ public struct DocumentDetector: Sendable {
     static let minimumSegmentationArea: CGFloat = 0.08
 
     public func detect(in image: CGImage) throws -> DetectedDocument {
-        #if targetEnvironment(simulator)
-        // Apple's simulator cannot render every input pixel format used by Vision.
-        // Draw into an ordinary 8-bit RGBA buffer before asking it to find the sheet.
-        let rgba = try image.makeRGBAContext(width: image.width, height: image.height)
-        rgba.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard let input = rgba.makeImage() else { throw FlatlyCoreError.invalidImage }
-        #else
-        let input = image
-        #endif
-        let handler = VNImageRequestHandler(cgImage: input, options: Self.visionOptions)
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
 
         if let segmented = try? segmentation(handler: handler) {
-            return segmented
+            return crossChecked(segmented) { image }
         }
         if let rectangle = try? rectangles(handler: handler) {
             return rectangle
@@ -38,7 +30,7 @@ public struct DocumentDetector: Sendable {
         return DetectedDocument(quad: .fullFrame, confidence: 0, source: .fullFrame)
     }
 
-    /// Fast detection for live camera frames: document segmentation only, no fallbacks.
+    /// Fast detection for live camera frames, with a thumbnail check for frame-spanning bands.
     ///
     /// - Parameters:
     ///   - pixelBuffer: a camera frame as delivered by the capture output (sensor orientation).
@@ -47,18 +39,40 @@ public struct DocumentDetector: Sendable {
     ///     bottom-left-origin space, like every other `Quadrilateral`.
     /// - Returns: nil when no sheet is found with sufficient confidence.
     public func detectLive(in pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) throws -> DetectedDocument? {
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: Self.visionOptions)
-        return try segmentation(handler: handler)
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+        guard let segmented = try segmentation(handler: handler) else { return nil }
+        return crossChecked(segmented) {
+            let upright = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+            let scale = min(1, CGFloat(PhotometricPaperOutline.maximumDimension) / max(upright.extent.width, upright.extent.height))
+            let thumbnail = upright.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            return try? CIContextProvider.render(thumbnail)
+        }
     }
 
     // MARK: - Private
 
-    private static var visionOptions: [VNImageOption: Any] {
-        #if targetEnvironment(simulator)
-        [.ciContext: CIContextProvider.visionSoftwareContext]
-        #else
-        [:]
-        #endif
+    private func crossChecked(_ segmented: DetectedDocument, image: () -> CGImage?) -> DetectedDocument {
+        guard PhotometricPaperOutline.shouldCheck(segmented.quad), let image = image(),
+              let raster = Self.grayscaleThumbnail(image),
+              let replacement = raster.replacement(for: segmented.quad) else { return segmented }
+        // An outline supplied by image edges goes through the normal manual rectangle review.
+        return DetectedDocument(quad: replacement.quad, confidence: replacement.confidence, source: .rectangles)
+    }
+
+    static func grayscaleThumbnail(_ image: CGImage) -> PhotometricPaperOutline? {
+        let scale = min(1, CGFloat(PhotometricPaperOutline.maximumDimension) / CGFloat(max(image.width, image.height)))
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let rendered = pixels.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return rendered ? PhotometricPaperOutline(pixels: pixels, width: width, height: height) : nil
     }
 
     private func segmentation(handler: VNImageRequestHandler) throws -> DetectedDocument? {

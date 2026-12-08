@@ -1,5 +1,13 @@
 name: Verify Paperfolio on Apple platforms
 description: Build for iPhone, run core and simulator tests, and collect evidence
+inputs:
+  signed-archive:
+    description: Archive the device build when a distribution identity is available
+    required: false
+    default: 'false'
+  team-id:
+    description: Apple team for manual signing
+    required: false
 runs:
   using: composite
   steps:
@@ -33,6 +41,25 @@ runs:
         (cd "$RUNNER_TEMP/device-archive" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/evidence/Paperfolio-unsigned.ipa" Payload)
         shasum -a 256 evidence/Paperfolio-unsigned.ipa | tee evidence/device-sha256.txt
 
+    - name: Sign, archive and export IPA
+      if: inputs.signed-archive == 'true'
+      shell: bash
+      env:
+        APPLE_TEAM_ID: ${{ inputs.team-id }}
+      run: bash scripts/ci/archive-ios.sh
+
+    - name: Save signed App Store IPA
+      if: inputs.signed-archive == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: Paperfolio-signed-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          delivery/Paperfolio.ipa
+          delivery/Paperfolio.ipa.sha256
+          delivery/build.json
+        retention-days: 14
+        if-no-files-found: error
+
     - name: Test document engine on Apple frameworks
       if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
       shell: bash
@@ -62,10 +89,6 @@ runs:
         echo "$DEVICE" > evidence/simulator.txt
         xcrun simctl boot "$DEVICE" || xcrun simctl bootstatus "$DEVICE" -b
         xcrun simctl bootstatus "$DEVICE" -b
-        swiftc FlatlyCore/Sources/FlatlyCore/CoreError.swift \
-          FlatlyCore/Sources/FlatlyCore/Imaging/{ImageCodec,CGImage+Helpers,CIContextProvider}.swift \
-          scripts/ci/prepare-simulator-photo-fixtures.swift -o "$RUNNER_TEMP/prepare-simulator-photos"
-        "$RUNNER_TEMP/prepare-simulator-photos" .build/simulator-photo-fixtures TestFixtures/photos/*.heic
         xcodebuild -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Debug \
           -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/sim" \
           -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \

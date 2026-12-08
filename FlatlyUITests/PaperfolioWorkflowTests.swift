@@ -98,16 +98,49 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(pdf.waitForExistence(timeout: 10))
         XCTAssertTrue(pdf.isSelected)
         let searchable = app.switches["export.searchablePDF"]
-        XCTAssertTrue(searchable.exists)
-        XCTAssertEqual(searchable.value as? String, "0")
-        searchable.tap()
-        jpg.tap()
-        pdf.tap()
-        XCTAssertEqual(searchable.value as? String, "0")
-        searchable.tap()
+        // A Form can expose rows below the pinned export action before they are visible.
+        // Scroll each row clear of both bars so the tap reaches the requested control.
+        let form = app.collectionViews.firstMatch
+        let navigation = app.navigationBars["导出文稿"]
+        func visibleFormRow(_ row: XCUIElement, towardOptions: Bool) -> XCUIElement {
+            for _ in 0..<6 {
+                if row.exists {
+                    let bounds = row.frame
+                    if bounds.minY >= navigation.frame.maxY + 2,
+                       bounds.maxY <= action.frame.minY - 2, row.isHittable {
+                        return row
+                    }
+                    if bounds.minY < navigation.frame.maxY + 2 {
+                        form.swipeDown()
+                    } else {
+                        form.swipeUp()
+                    }
+                } else if towardOptions {
+                    form.swipeUp()
+                } else {
+                    form.swipeDown()
+                }
+            }
+            XCTFail("The export form did not reveal \(row.debugDescription)")
+            return row
+        }
+        func turnOnSearchablePDF() {
+            let row = visibleFormRow(searchable, towardOptions: true)
+            XCTAssertTrue(row.exists)
+            XCTAssertEqual(row.value as? String, "0")
+            let control = row.switches.firstMatch
+            (control.exists && control.isHittable ? control : row).tap()
+            XCTAssertEqual(row.value as? String, "1")
+        }
+        turnOnSearchablePDF()
+        visibleFormRow(jpg, towardOptions: false).tap()
+        XCTAssertTrue(jpg.isSelected)
+        visibleFormRow(pdf, towardOptions: false).tap()
+        XCTAssertTrue(pdf.isSelected)
+        turnOnSearchablePDF()
         app.buttons["export.doneButton"].tap()
         app.buttons["document.exportButton"].tap()
-        XCTAssertTrue(searchable.waitForExistence(timeout: 10))
+        XCTAssertTrue(visibleFormRow(searchable, towardOptions: true).waitForExistence(timeout: 10))
         XCTAssertEqual(searchable.value as? String, "0")
     }
 

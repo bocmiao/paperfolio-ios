@@ -94,22 +94,6 @@ enum Fixtures {
     static func photo(_ name: String, maxDimension: Int? = 3500) throws -> CGImage {
         try ImageCodec().decode(contentsOf: url(name), maxDimension: maxDimension)
     }
-
-    /// Hosted iOS Simulator can render different pixels when Vision reads tiled HEICs.
-    /// The native Mac job validates the originals and emits their lossless upright sRGB copies.
-    static func visionPhoto(_ name: String, maxDimension: Int? = 3500) throws -> CGImage {
-        #if targetEnvironment(simulator)
-        let source = url(name)
-        let publicPhotos = repoRoot.appendingPathComponent("TestFixtures/photos", isDirectory: true)
-        let directory = repoRoot.appendingPathComponent(".build/simulator-photo-fixtures", isDirectory: true)
-        if source.deletingLastPathComponent().standardizedFileURL.path == publicPhotos.standardizedFileURL.path,
-           FileManager.default.fileExists(atPath: directory.path) {
-            let copy = directory.appendingPathComponent(source.deletingPathExtension().lastPathComponent + ".png")
-            return try ImageCodec().decode(contentsOf: copy, maxDimension: maxDimension)
-        }
-        #endif
-        return try photo(name, maxDimension: maxDimension)
-    }
 }
 
 // MARK: - Pixel access

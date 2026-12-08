@@ -17,7 +17,7 @@ extension FixtureTests {
         }
 
         static func runPipeline(_ name: String, filter: ScanFilter) throws -> (Score, OCRResult) {
-            let photo = try Fixtures.visionPhoto(name, maxDimension: 3500)
+            let photo = try Fixtures.photo(name, maxDimension: 3500)
             let detected = try DocumentDetector().detect(in: photo)
             let page = try PerspectiveCorrector().correct(photo, to: detected.quad)
             let filtered = try FilterEngine().apply(filter, to: page)

@@ -91,6 +91,9 @@ jobs:
 
       - name: Compile for iPhone and run Apple platform tests
         uses: ./.github/actions/verify-ios
+        with:
+          signed-archive: ${{ inputs.mode != 'verify' && 'true' || 'false' }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Save unsigned build and test evidence
         if: always()
@@ -100,24 +103,6 @@ jobs:
           path: evidence/
           retention-days: 14
           if-no-files-found: ignore
-
-      - name: Sign, archive and export IPA
-        if: inputs.mode != 'verify'
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash scripts/ci/archive-ios.sh
-
-      - name: Save signed App Store IPA
-        if: inputs.mode != 'verify'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Paperfolio-signed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            delivery/Paperfolio.ipa
-            delivery/Paperfolio.ipa.sha256
-            delivery/build.json
-          retention-days: 14
-          if-no-files-found: error
 
       - name: Upload and confirm the exact build in the internal group
         if: inputs.mode == 'testflight'

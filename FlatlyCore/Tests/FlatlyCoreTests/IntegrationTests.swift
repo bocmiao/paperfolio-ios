@@ -37,7 +37,7 @@ extension FixtureTests {
         /// A photo through the whole import pipeline into a searchable PDF.
         @Test func fixtureBecomesSearchablePDF() throws {
             let name = "hours-portrait.heic"
-            let photo = try Fixtures.visionPhoto(name)
+            let photo = try Fixtures.photo(name)
             let detection = try DocumentDetector().detect(in: photo)
             let page = try PerspectiveCorrector().correct(photo, to: detection.quad)
             let rendered = try PageRenderer().render(page, recipe: PageRenderRecipe(filter: .blackAndWhite))
