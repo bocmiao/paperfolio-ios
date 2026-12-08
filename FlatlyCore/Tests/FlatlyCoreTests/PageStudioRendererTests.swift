@@ -75,7 +75,8 @@ struct PageStudioRendererTests {
         let decodedExif = properties?[kCGImagePropertyExifDictionary] as? NSDictionary
         let derivedKeys: Set<String> = [kCGImagePropertyExifColorSpace as String, kCGImagePropertyExifPixelXDimension as String,
                                         kCGImagePropertyExifPixelYDimension as String]
-        #expect(Set((decodedExif?.allKeys ?? []).map { String(describing: $0) }).isSubset(of: derivedKeys))
+        let decodedKeys = Set((decodedExif?.allKeys ?? []).map { String(describing: $0) })
+        #expect(decodedKeys.isSubset(of: derivedKeys))
         #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
     }
 
