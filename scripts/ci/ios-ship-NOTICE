@@ -1,0 +1,5 @@
+Portions of Paperfolio's distribution workflow are adapted from bocmiao/ios-ship.
+Upstream revision: 33f02aaea8f7a60c364a1aa4698ffe96b267a08f
+https://github.com/bocmiao/ios-ship/tree/33f02aaea8f7a60c364a1aa4698ffe96b267a08f
+
+Adapted December 2026 from template/.github/workflows/ios.yml, template/fastlane/Fastfile, and the internal TestFlight flow in tools/testflight.py. Changes include Paperfolio-specific verification, distinct export and upload modes, provisioning validation, IPA artifact verification, and matching a named internal group and an exact iOS build. The upstream Apache License 2.0 is included in ios-ship-LICENSE. The upstream license applies to these portions.

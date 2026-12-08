@@ -33,16 +33,13 @@ final class AppServices {
     /// `FlatlyApp.retryStartup()` builds a new instance): in DEBUG demo mode it first seeds the demo
     /// library, then erases documents whose time in Recently Deleted has expired
     /// (`DocumentStore.purgeExpiredDeletions`, whose save moves their image folders to the image
-    /// store's trash), then erases that trash, finishes OCR that was interrupted by a kill and
-    /// removes page image folders that no longer belong to any page (e.g. a scan interrupted between
+    /// store's trash), then erases that trash, and removes page image folders that no longer belong to any page (e.g. a scan interrupted between
     /// writing files and inserting the page). Folders younger than ten minutes are kept in case a
     /// capture is in flight.
     ///
     /// RootView calls it from its `.task`, which SwiftUI restarts whenever the root view reappears,
     /// i.e. after every full-screen cover (camera, import, Crop, Adjust Edges). Later calls return
-    /// immediately: a re-run would start a second OCR loop over the pages of a new scan while they
-    /// are still being recognised. The flag is set before the first `await`, so a call that starts
-    /// while the first one is suspended also returns at once.
+    /// immediately, including while the first call is suspended.
     ///
     /// The trash holds only folders of pages whose deletion was saved (e.g. left by a kill right
     /// after a delete), so it is always emptied, even when the library is empty or unreadable.
@@ -51,7 +48,7 @@ final class AppServices {
     /// (`DocumentStore.hasUnsavedChanges`): pages a failed save left in the context would look like
     /// orphans. If the library can't be read, nothing is swept either: a failed fetch must never
     /// look like an empty library and delete every scan's images. Nothing is swept while the store
-    /// has no pages. OCR resumes in the background at utility priority.
+    /// has no pages.
     func runStartupMaintenance() async {
         guard !didRunStartupMaintenance else { return }
         didRunStartupMaintenance = true
@@ -62,7 +59,7 @@ final class AppServices {
         store.purgeExpiredDeletions()
         let imageStore = store.imageStore
         let snapshot = await store.pageMaintenanceSnapshot()
-        let knownIDs = store.hasUnsavedChanges ? nil : snapshot?.known
+        let knownIDs = store.hasUnsavedChanges ? nil : snapshot
         let cutoff = Date().addingTimeInterval(-10 * 60)
         await Task.detached(priority: .utility) {
             imageStore.emptyTrash()
@@ -70,11 +67,6 @@ final class AppServices {
                 _ = try? imageStore.removeOrphanedPages(keeping: knownIDs, modifiedBefore: cutoff)
             }
         }.value
-        guard let snapshot else { return }
-        let assembler = assembler
-        let pending = snapshot.pending
-        // Not awaited: awaiting `.value` would raise it back to the caller's (user-initiated) priority.
-        Task(priority: .utility) { await assembler.recognizePendingText(forPageIDs: pending) }
     }
 
     /// Production wiring: persistent SwiftData store + Application Support image files.

@@ -61,8 +61,8 @@ final class CaptureSessionPipeline: NSObject, @unchecked Sendable {
 
     /// Minimum time between analysed frames (~9 per second); frames in between are dropped.
     private static let analysisInterval: TimeInterval = 0.11
-    /// Photos larger than this (48 MP sensors) only cost time and memory: `stageImport` keeps at
-    /// most 3500 px on the long side anyway.
+    /// A 4032 × 3024 capture covers the detailed scan tier. Keep one sensor configuration across
+    /// a batch so changing the saved resolution never interrupts the next shutter or loses a page.
     private static let maxPhotoPixels = 12_600_000
     /// A runtime error within this time of the last automatic restart is reported as `.failed`.
     private static let minimumRestartInterval: TimeInterval = 3

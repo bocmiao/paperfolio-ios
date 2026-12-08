@@ -2,8 +2,172 @@ import XCTest
 import UIKit
 import PDFKit
 import FlatlyCore
+@testable import Paperfolio
 
 final class PDFBindingTests: XCTestCase {
+    @MainActor func testHeldImportTaskIsReusedAndDiscardedExactlyOnce() async {
+        var cache = StagedImportTasks()
+        var starts = 0
+        func stage() -> StagedImportTasks.Work {
+            starts += 1
+            return Task { nil }
+        }
+        _ = await cache.task(at: 0, start: stage).value
+        cache.received(at: 0, action: .hold)
+        _ = await cache.task(at: 0, start: stage).value
+        XCTAssertEqual(starts, 1)
+        cache.received(at: 0, action: .save)
+        XCTAssertTrue(cache.takeAll().isEmpty)
+        _ = cache.task(at: 1, start: stage)
+        cache.received(at: 1, action: .hold)
+        XCTAssertEqual(cache.takeAll().count, 1)
+        XCTAssertTrue(cache.takeAll().isEmpty)
+        XCTAssertEqual(starts, 2)
+    }
+    func testImportOnlyAutomaticallyAcceptsReliableEdgesAfterDiscardDecision() {
+        let reliable = DetectedDocument(quad: .fullFrame, confidence: 0.9, source: .segmentation)
+        let weak = DetectedDocument(quad: .fullFrame, confidence: 0.1, source: .segmentation)
+        let rectangle = DetectedDocument(quad: .fullFrame, confidence: 1, source: .rectangles)
+        let missing = DetectedDocument(quad: .fullFrame, confidence: 0, source: .fullFrame)
+        for detection in [reliable, weak, rectangle, missing, nil] {
+            XCTAssertEqual(StagedPageAction(detection: detection, automaticallyAccepts: true, confirmingDiscard: true), .hold)
+        }
+        XCTAssertEqual(StagedPageAction(detection: reliable, automaticallyAccepts: true, confirmingDiscard: false), .save)
+        XCTAssertEqual(StagedPageAction(detection: reliable, automaticallyAccepts: false, confirmingDiscard: false), .adjust)
+        for detection in [weak, rectangle, missing] {
+            XCTAssertEqual(StagedPageAction(detection: detection, automaticallyAccepts: true, confirmingDiscard: false), .adjust)
+        }
+        XCTAssertEqual(StagedPageAction(detection: nil, automaticallyAccepts: true, confirmingDiscard: false), .skip)
+    }
+    @MainActor func testScanQualityPreservesSourceAndRealPixelSizesThroughJPEGExport() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PageImageStore(rootDirectory: root)
+        let processor = ScanProcessor(imageStore: store)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let size = CGSize(width: 4400, height: 560)
+        let input = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 20, y: 20, width: 180, height: 60))
+        }
+        let staged = try await processor.stageImport(imageData: input, previewMaxDimension: 240)
+        XCTAssertLessThanOrEqual(staged.image.width, 240)
+        XCTAssertEqual(try store.read(for: staged.id, kind: .source), input)
+        for (tier, pixels) in [(ScanQuality.compact, 1600), (.standard, 2800), (.detailed, 4032)] {
+            let page = try await processor.finishImport(pageID: staged.id, quad: .fullFrame, recipe: tier.scanRecipe)
+            XCTAssertEqual(page.widthPx, pixels)
+            XCTAssertEqual(page.recipe.captureQuality, tier)
+            let current = try ImageCodec().decode(try store.read(for: staged.id, kind: .processed))
+            XCTAssertEqual(current.width, pixels)
+            let jpeg = try await processor.exportImages(pageIDs: [page.id], compression: .medium, asPNG: false, title: "清晰度")
+            defer { ScanProcessor.removeTemporaryExport(jpeg) }
+            let file = try XCTUnwrap(jpeg.first)
+            XCTAssertEqual(try ImageCodec().decode(contentsOf: file).width, pixels)
+            let pdf = try await processor.exportPDF(pageIDs: [page.id], ocr: [:], pageSize: .a4, compression: .medium, title: "清晰度")
+            defer { ScanProcessor.removeTemporaryExport([pdf]) }
+            // Quartz writes the embedded JPEG's /Width in its image XObject dictionary.
+            let body = String(decoding: try Data(contentsOf: pdf), as: UTF8.self)
+            XCTAssertNotNil(body.range(of: "/Width\\s+\(pixels)\\b", options: .regularExpression))
+        }
+        let reset = try await processor.readjustCorners(pageID: staged.id, quad: .fullFrame, recipe: ScanQuality.compact.scanRecipe)
+        XCTAssertEqual(reset.width, 1600)
+        XCTAssertEqual(try store.read(for: staged.id, kind: .source), input)
+        let legacyID = UUID()
+        try store.write(input, for: legacyID, kind: .original)
+        let legacyRecipe = try JSONDecoder().decode(PageRenderRecipe.self, from: Data(#"{"filter":"original","rotation":0}"#.utf8))
+        XCTAssertNil(legacyRecipe.captureQuality)
+        let oldPage = try await processor.readjustCorners(pageID: legacyID, quad: .fullFrame, recipe: legacyRecipe)
+        XCTAssertEqual(oldPage.width, 4400)
+        let oldFiles = try await processor.exportImages(pageIDs: [legacyID], compression: .low, asPNG: false, title: "已有大图")
+        defer { ScanProcessor.removeTemporaryExport(oldFiles) }
+        let oldJPEG = try XCTUnwrap(oldFiles.first)
+        XCTAssertEqual(try ImageCodec().decode(contentsOf: oldJPEG).width, 4400)
+        let initial = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40), format: format).image { _ in }.cgImage)
+        let apple = try await processor.preparePage(correctedImage: initial, recipe: ScanQuality.detailed.scanRecipe)
+        XCTAssertEqual(apple.widthPx, 80)
+        XCTAssertTrue(apple.hasSource)
+        XCTAssertEqual(try ImageCodec().decode(try store.read(for: apple.id, kind: .source)).width, 80)
+    }
+
+    @MainActor func testPDFImportRetainsChosenVectorPageAndScanSize() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let input = root.appendingPathComponent("input.pdf")
+        let writer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 400))
+        try writer.writePDF(to: input) { context in
+            for text in ["FIRST", "SECOND"] {
+                context.beginPage()
+                (text as NSString).draw(at: .zero, withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+            }
+        }
+        let store = PageImageStore(rootDirectory: root)
+        let processor = ScanProcessor(imageStore: store)
+        let page = try await processor.preparePDFPage(at: input, index: 1, recipe: ScanQuality.compact.scanRecipe)
+        XCTAssertEqual(page.heightPx, 1600)
+        let retained = try XCTUnwrap(PDFDocument(data: store.read(for: page.id, kind: .source)))
+        XCTAssertEqual(retained.pageCount, 1)
+        XCTAssertTrue(retained.page(at: 0)?.string?.contains("SECOND") == true)
+        let preview = try await processor.loadCornerAdjustSource(pageID: page.id, maxDimension: 300)
+        XCTAssertEqual(preview.height, 300)
+    }
+
+    @MainActor func testSystemCameraQueuesPagesLazilyAndReportsFailedPages() throws {
+        let fixture = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in }.cgImage)
+        var requested: [Int] = []
+        let queue = CapturedImageQueue(count: 4) { index in
+            requested.append(index)
+            return index == 1 ? nil : fixture
+        }
+        XCTAssertTrue(requested.isEmpty)
+        XCTAssertNoThrow(try XCTUnwrap(queue.next()).get())
+        XCTAssertThrowsError(try XCTUnwrap(queue.next()).get())
+        XCTAssertNoThrow(try XCTUnwrap(queue.next()).get())
+        queue.discardRemaining()
+        XCTAssertNil(queue.next())
+        XCTAssertEqual(requested, [0, 1, 2])
+    }
+    @MainActor func testRasterExportUsesEditedPageDimensionsAndPreservesPageOrder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PageImageStore(rootDirectory: root)
+        let processor = ScanProcessor(imageStore: store)
+        let ids = [UUID(), UUID()]
+        let dimensions = [CGSize(width: 2100, height: 160), CGSize(width: 800, height: 960)]
+        let drawing = UIGraphicsImageRendererFormat()
+        drawing.scale = 1
+        drawing.opaque = true
+        for (id, size) in zip(ids, dimensions) {
+            let png = UIGraphicsImageRenderer(size: size, format: drawing).pngData { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor.black.setFill()
+                context.fill(CGRect(x: 20, y: 10, width: 100, height: 50))
+            }
+            try store.write(png, for: id, kind: .processed)
+        }
+        let urls = try await processor.exportImages(pageIDs: ids, compression: .high, asPNG: true, title: "扫描件")
+        defer { ScanProcessor.removeTemporaryExport(urls) }
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["扫描件 1.png", "扫描件 2.png"])
+        for (url, size) in zip(urls, dimensions) {
+            let data = try Data(contentsOf: url)
+            XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+            let image = try ImageCodec().decode(data)
+            XCTAssertEqual(image.width, Int(size.width))
+            XCTAssertEqual(image.height, Int(size.height))
+        }
+        let jpeg = try await processor.exportImages(pageIDs: [ids[0]], compression: .high, asPNG: false, title: "压缩件")
+        defer { ScanProcessor.removeTemporaryExport(jpeg) }
+        let file = try XCTUnwrap(jpeg.first)
+        XCTAssertEqual(file.pathExtension, "jpg")
+        let compressed = try ImageCodec().decode(contentsOf: file)
+        XCTAssertEqual(compressed.width, CompressionLevel.high.maxPixelDimension)
+    }
+
     @MainActor func testReorderingNativePDFPreservesUnicodeTextAndRotation() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -25,5 +189,103 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertTrue(bound.page(at: 1)?.string?.contains("合同甲") == true)
         XCTAssertTrue(bound.findString("0002", withOptions: []).isEmpty)
         XCTAssertEqual(PDFDocument(url: source)?.pageCount, 3)
+    }
+}
+
+extension PDFBindingTests {
+    @MainActor func testOrdinaryScansExportOnlyPixelsAndSearchablePDFReusesReviewedText() async throws {
+        let services = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
+        let size = CGSize(width: 240, height: 340)
+        let blank = try XCTUnwrap(UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }.cgImage)
+        let first = try await services.processor.preparePage(correctedImage: blank)
+        let second = try await services.processor.preparePage(correctedImage: blank)
+        let result = services.assembler.append([first, second], to: nil, title: "按需提取")
+        let doc = result.document, pages = result.pages
+        XCTAssertNil(pages[0].ocr)
+        XCTAssertNil(pages[1].ocr)
+        let secret = "ONLY_IN_OLD_OCR_00123"
+        let old = OCRResult(lines: [OCRLine(text: secret, boundingBox: CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.06), confidence: 1)])
+        services.store.updateOCR(pages[0], result: old)
+        var extractionStarted = false
+        let defaultRequest = try await ExportService.prepareRequest(documentID: doc.id, format: .pdf,
+            pageSize: .a4, compression: .medium, services: services, onRecognizing: { extractionStarted = true })
+        let pixels = try XCTUnwrap(defaultRequest)
+        XCTAssertTrue(pixels.ocr.isEmpty)
+        XCTAssertFalse(extractionStarted)
+        XCTAssertNil(pages[1].ocr)
+        let images = try await ExportService.export(pixels, services: services)
+        defer { ScanProcessor.removeTemporaryExport(images) }
+        let ordinary = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(images.first)))
+        XCTAssertEqual(ordinary.pageCount, 2)
+        XCTAssertEqual(ordinary.page(at: 0)?.numberOfCharacters, 0)
+        XCTAssertTrue(ordinary.findString(secret, withOptions: []).isEmpty)
+        let subsetRequest = try await ExportService.prepareRequest(documentID: doc.id, format: .pdf,
+            pageSize: .a4, compression: .medium, textMode: .searchable, pageRange: "１", services: services,
+            onRecognizing: { extractionStarted = true })
+        let subset = try XCTUnwrap(subsetRequest)
+        XCTAssertEqual(subset.pageIDs, [pages[0].id])
+        XCTAssertNil(pages[1].ocr)
+        XCTAssertFalse(extractionStarted)
+        let subsetURLs = try await ExportService.export(subset, services: services)
+        defer { ScanProcessor.removeTemporaryExport(subsetURLs) }
+        XCTAssertEqual(PDFDocument(url: try XCTUnwrap(subsetURLs.first))?.pageCount, 1)
+        let reverse = try await ExportService.prepareRequest(documentID: doc.id, format: .jpg,
+            pageSize: .a4, compression: .medium, pageRange: "2-1,1", services: services)
+        XCTAssertEqual(reverse?.pageIDs, [pages[1].id, pages[0].id])
+        // A genuine blank recognition is complete and must not be run again.
+        services.store.updateOCR(pages[1], result: .empty)
+        let optedIn = try await ExportService.prepareRequest(documentID: doc.id, format: .pdf,
+            pageSize: .a4, compression: .medium, textMode: .searchable, services: services,
+            onRecognizing: { extractionStarted = true })
+        let searchable = try XCTUnwrap(optedIn)
+        XCTAssertFalse(extractionStarted)
+        XCTAssertEqual(searchable.ocr[pages[0].id], old)
+        let files = try await ExportService.export(searchable, services: services)
+        defer { ScanProcessor.removeTemporaryExport(files) }
+        let pdf = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(files.first)))
+        XCTAssertFalse(pdf.findString(secret, withOptions: []).isEmpty)
+        try await services.assembler.applyDeferringOCR(recipe: pages[0].recipe, to: pages[0])
+        XCTAssertNil(pages[0].ocr)
+        XCTAssertFalse(doc.ocrText.contains(secret))
+        XCTAssertFalse(services.assembler.isRecognizing(pageID: pages[0].id))
+    }
+}
+
+extension PDFBindingTests {
+    @MainActor func testSimultaneousPDFAndImageExportsKeepEachOtherAndOtherDocuments() async throws {
+        let services = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 140, height: 120)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 140, height: 120))
+        }.cgImage)
+        let pageA = try await services.processor.preparePage(correctedImage: image)
+        let pageB = try await services.processor.preparePage(correctedImage: image)
+        let a = services.assembler.append([pageA], to: nil).document
+        let b = services.assembler.append([pageB], to: nil).document
+        @MainActor func request(_ doc: ScanDocument, _ format: ExportFormat) async throws -> ExportService.Request {
+            let request = try await ExportService.prepareRequest(documentID: doc.id, format: format, pageSize: .a4,
+                compression: .medium, services: services)
+            return try XCTUnwrap(request)
+        }
+        let pdf = try await request(a, .pdf), jpg = try await request(a, .jpg), png = try await request(b, .png)
+        async let firstJob = ExportService.export(pdf, services: services)
+        async let secondJob = ExportService.export(jpg, services: services)
+        let (first, second) = try await (firstJob, secondJob)
+        let third = try await ExportService.export(png, services: services)
+        let urls = first + second + third
+        defer { ScanProcessor.removeTemporaryExport(urls) }
+        XCTAssertEqual(Set(urls.map { $0.deletingLastPathComponent() }).count, 3)
+        XCTAssertTrue(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        ScanProcessor.removeTemporaryExport(second)
+        XCTAssertTrue(first.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(second.first).path))
+        ScanProcessor.removeExports(for: [a.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(first.first).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(third.first).path))
     }
 }

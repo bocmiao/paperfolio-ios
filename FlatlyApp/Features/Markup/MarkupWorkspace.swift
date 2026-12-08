@@ -120,6 +120,7 @@ struct MarkupWorkspace: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session = MarkupSession()
     @State private var attempt = 0
+    @State private var searchable = false
     @State private var loadError: String?
     @State private var payload: MarkupPDFFile?
     @State private var saving = false
@@ -133,10 +134,16 @@ struct MarkupWorkspace: View {
                     ForEach(MarkupTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).padding(.horizontal)
                 HStack {
-                    Text(session.tool.hint).font(.footnote).foregroundStyle(.secondary)
+                    Text(session.tool == .browse && !searchable
+                         ? "可缩放浏览。批注前可选择生成可搜索 PDF，再按文字选区标亮。"
+                         : session.tool.hint).font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     if session.tool == .browse {
-                        Button("标亮选区") { session.markSelection() }.font(.footnote.bold())
+                        if searchable {
+                            Button("标亮选区") { session.markSelection() }.font(.footnote.bold())
+                        } else if session.undoCount == 0 && !session.dirty {
+                            Button("生成可搜索 PDF") { changeMode(searchable: true) }.font(.footnote.bold())
+                        }
                     }
                 }.padding(.horizontal)
                 MarkupSurface(pdf: pdf, session: session)
@@ -156,9 +163,12 @@ struct MarkupWorkspace: View {
             } else if let loadError {
                 ContentUnavailableView {
                     Label("无法打开扫描件", systemImage: "doc.questionmark")
-                } description: { Text(loadError) } actions: { Button("重试") { attempt += 1 } }
+                } description: { Text(loadError) } actions: {
+                    Button("重试") { attempt += 1 }
+                    if searchable { Button("打开图片 PDF") { changeMode(searchable: false) } }
+                }
             } else {
-                Spacer(); ProgressView("正在准备带文字层的 PDF…"); Spacer()
+                Spacer(); ProgressView(searchable ? "正在准备可搜索 PDF…" : "正在准备扫描图片…"); Spacer()
             }
         }
         .navigationTitle("PDF 批注")
@@ -205,15 +215,23 @@ struct MarkupWorkspace: View {
         }
     }
 
+    private func changeMode(searchable: Bool) {
+        self.searchable = searchable
+        session.pdf = nil
+        session.pageIndex = 0
+        status = nil
+        attempt += 1
+    }
+
     @MainActor private func load() async {
         guard session.pdf == nil else { return }
         loadError = nil
         do {
             guard let request = try await ExportService.prepareRequest(documentID: document.id, format: .pdf,
-                pageSize: .fitToContent, compression: .low, services: services, onRecognizing: {}) else {
+                pageSize: .fitToContent, compression: .low, textMode: searchable ? .searchable : .imageOnly, services: services) else {
                 loadError = "扫描文档中没有可用页面。"; return
             }
-            let files = try await ExportService.export(request, processor: services.processor, cleanPrevious: false)
+            let files = try await ExportService.export(request, services: services)
             defer { ScanProcessor.removeTemporaryExport(files) }
             guard let url = files.first else { loadError = "未生成 PDF。"; return }
             let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value

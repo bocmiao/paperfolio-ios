@@ -18,7 +18,7 @@ try {
     $work = Join-Path ([IO.Path]::GetTempPath()) ('paperfolio-verify-' + [Guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $work)
     $exe = Join-Path $work 'portable.exe'
-    & swiftc -swift-version 6 'FlatlyCore/Sources/FlatlyCore/Export/PDFPageSelection.swift' 'FlatlyCore/Sources/FlatlyCore/OCR/ReceiptFields.swift' 'scripts/check-portable/main.swift' -o $exe
+    & swiftc -swift-version 6 'FlatlyCore/Sources/FlatlyCore/Export/PDFPageSelection.swift' 'FlatlyCore/Sources/FlatlyCore/OCR/ReceiptFields.swift' 'FlatlyCore/Sources/FlatlyCore/Library/DocumentTags.swift' 'scripts/check-portable/main.swift' -o $exe
     if ($LASTEXITCODE -ne 0) { throw 'Portable Swift compilation failed.' }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw 'Portable regression checks failed.' }

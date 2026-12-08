@@ -9,3 +9,5 @@
 *.docx binary
 *.xlsx binary
 *.pptx binary
+FlatlyCore/Sources/CQRCode/qrcodegen.c text eol=lf
+FlatlyCore/Sources/CQRCode/include/qrcodegen.h text eol=lf

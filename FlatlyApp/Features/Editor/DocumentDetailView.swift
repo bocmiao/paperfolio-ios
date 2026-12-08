@@ -3,9 +3,7 @@ import FlatlyCore
 
 /// Shows a document's pages and all editing/export actions: page grid (tap to edit, long-press to
 /// adjust edges, reorder and delete in Edit mode), add pages (camera / Photos / Files, from the
-/// grid's trailing "Add Pages" tile or the More menu), Move to Folder and Export Options (More),
-/// recognized
-/// text, Share (one tap shares the PDF with the last export settings; long-press for the options),
+/// grid's trailing "Add Pages" tile or the More menu), image or PDF export, optional text extraction,
 /// rename and delete document (moves it to Recently Deleted). The title (tap it for Rename) is
 /// the system navigation title; the page count, date and text-recognition progress are shown above
 /// the page grid. A freshly scanned document shows a one-off "tap a page" hint.
@@ -15,17 +13,21 @@ struct DocumentDetailView: View {
     init(document: ScanDocument) { self.document = document }
 
     @Environment(DocumentStore.self) private var store
+    @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
 
     @State private var isEditingPages = false
     @State private var editorRoute: EditorRoute?
     @State private var showExport = false
+    @AppStorage("exportFormat") private var selectedExportFormat: ExportFormat = .pdf
     @State private var showMoveToFolder = false
     /// Set to start the one-tap "Share PDF".
     @State private var sharePDFDocumentID: UUID?
     @State private var workspace: DocumentWorkspace?
     @State private var showText = false
     @State private var addSource: AddPagesSource?
+    @State private var showJump = false
+    @State private var jumpPage = ""
     @State private var showRename = false
     @State private var renameText = ""
     @State private var confirmDeleteDocument = false
@@ -82,6 +84,13 @@ struct DocumentDetailView: View {
             .sheet(item: importSource) { source in
                 ImportFlowView(source: source == .files ? .files : .photos, targetDocument: document) { _ in addSource = nil }
             }
+            .alert("跳转到第几页？", isPresented: $showJump) {
+                TextField("页码", text: $jumpPage).keyboardType(.numberPad)
+                Button("取消", role: .cancel) {}
+                Button("前往") {
+                    if let page = pageForJump { openEditor(page, adjustEdges: false) }
+                }.disabled(pageForJump == nil)
+            } message: { Text("请输入 1 至 \(pages.count) 之间的页码。") }
             .alert(Text("Rename Document"), isPresented: $showRename) {
                 TextField("Title", text: $renameText)
                     .accessibilityIdentifier("document.renameField")
@@ -138,12 +147,16 @@ struct DocumentDetailView: View {
             } onDelete: { page in
                 pagesPendingDeletion = [page]
             } header: {
-                WorkspaceBar { workspace = $0 }
                 DocumentSummaryHeader(
                     pageCount: pages.count,
                     createdAt: document.createdAt,
-                    isRecognizingText: pages.contains { $0.ocrData == nil }
+                    isRecognizingText: pages.contains { services.assembler.isRecognizing(pageID: $0.id) }
                 )
+                if !document.tags.isEmpty {
+                    Label(document.tags.joined(separator: " · "), systemImage: "tag")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                WorkspaceBar { workspace = $0 }
             } addPagesMenuItems: {
                 addPagesMenuItems
             }
@@ -188,9 +201,18 @@ struct DocumentDetailView: View {
                     }
                     .accessibilityIdentifier("document.addPagesMenu")
                     Divider()
+                    if pages.count > 1 {
+                        Button { jumpPage = ""; showJump = true } label: { Label("跳到指定页", systemImage: "number") }
+                    }
                     NavigationLink { MarkupWorkspace(document: document) } label: { Label("PDF 批注", systemImage: "pencil.and.outline") }
                     NavigationLink { TransferWorkspace(document: document) } label: { Label("保存与 WebDAV", systemImage: "externaldrive.connected.to.line.below") }
+                    NavigationLink { LongImageDesk(document: document) } label: { Label("导出多页长图", systemImage: "rectangle.portrait") }
+                    NavigationLink { BarcodeDesk(document: document) } label: { Label("识别二维码与条形码", systemImage: "barcode.viewfinder") }
                     NavigationLink { ReadingDesk(document: document) } label: { Label("票据与阅读", systemImage: "text.viewfinder") }
+                    Button { store.toggleFavorite(document) } label: {
+                        Label(document.isFavorite ? "取消收藏" : "收藏文稿", systemImage: document.isFavorite ? "star.fill" : "star")
+                    }
+                    NavigationLink { DocumentTagEditor(document: document) } label: { Label("编辑标签", systemImage: "tag") }
                     renameButton
                     Button {
                         showMoveToFolder = true
@@ -205,6 +227,13 @@ struct DocumentDetailView: View {
                     }
                     .disabled(pages.isEmpty)
                     .accessibilityIdentifier("document.editPagesMenuItem")
+                    Button {
+                        sharePDFDocumentID = document.id
+                    } label: {
+                        Label("Share PDF", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(pages.isEmpty)
+                    .accessibilityIdentifier("document.sharePDF")
                     Button {
                         showExport = true
                     } label: {
@@ -225,57 +254,39 @@ struct DocumentDetailView: View {
                 .accessibilityIdentifier("document.moreMenu")
             }
         }
-        ToolbarItemGroup(placement: .bottomBar) {
+        ToolbarItem(placement: .bottomBar) {
             if !pages.isEmpty && !isEditingPages {
-                Button {
-                    showText = true
-                } label: {
-                    // An explicit caption: a Label renders icon-only in the iOS 26 bottom bar.
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.text.magnifyingglass")
-                            .accessibilityHidden(true)
-                        Text("Text")
-                    }
-                }
-                .accessibilityIdentifier("document.textButton")
-
-                Spacer()
-
-                Menu {
+                HStack(spacing: 0) {
                     Button {
-                        sharePDFDocumentID = document.id
+                        openExport(.jpg)
                     } label: {
-                        Label("Share PDF", systemImage: "square.and.arrow.up")
+                        Label("Images", systemImage: "photo.on.rectangle")
                     }
-                    .accessibilityIdentifier("document.sharePDF")
+                    .accessibilityLabel(Text("Export Images"))
+                    .accessibilityIdentifier("document.exportImages")
                     Button {
-                        showExport = true
+                        openExport(.pdf)
                     } label: {
-                        Label("Export Options…", systemImage: "slider.horizontal.3")
+                        Label("PDF", systemImage: "doc.richtext")
                     }
-                    .accessibilityIdentifier("document.exportOptions")
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.and.arrow.up")
-                            .accessibilityHidden(true)
-                        Text("Share")
+                    .accessibilityLabel(Text("Export PDF"))
+                    .accessibilityIdentifier("document.exportButton")
+                    Button {
+                        showText = true
+                    } label: {
+                        Label("Extract Text", systemImage: "text.viewfinder")
                     }
-                    .fontWeight(.semibold)
-                } primaryAction: {
-                    sharePDFDocumentID = document.id
+                    .accessibilityIdentifier("document.textButton")
                 }
-                .accessibilityLabel(Text("Share"))
-                .accessibilityHint(Text("Shares a PDF with your last export settings."))
-                .accessibilityIdentifier("document.exportButton")
-
-                Spacer()
-
-                Button("Edit") {
-                    withAnimation { isEditingPages = true }
-                }
-                .accessibilityIdentifier("document.editButton")
+                .labelStyle(.toolbarCaption)
+                .frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private func openExport(_ format: ExportFormat) {
+        selectedExportFormat = format
+        showExport = true
     }
 
     private var renameButton: some View {
@@ -322,6 +333,13 @@ struct DocumentDetailView: View {
 
     // MARK: Actions
 
+    private var pageForJump: ScanPage? {
+        let input = jumpPage.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pages = document.orderedPages
+        guard let index = Int(input), index >= 1, index <= pages.count else { return nil }
+        return pages[index - 1]
+    }
+
     private func openEditor(_ page: ScanPage, adjustEdges: Bool) {
         showEditHint = false   // the user found out how it works
         editorRoute = EditorRoute(pageID: page.id, adjustEdges: adjustEdges)
@@ -352,14 +370,13 @@ struct DocumentDetailView: View {
         let doomed = document
         let store = store
         Haptics.warning()
-        // Now, while this screen is front-most and no export can be running: no exported copy of
-        // the deleted document may outlive it.
-        ExportService.discardTemporaryFiles()
+        let documentID = doomed.id
         isDeleted = true
         dismiss()
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             store.moveToRecentlyDeleted([doomed])
+            ExportService.discardTemporaryFiles(for: [documentID])
         }
     }
 }

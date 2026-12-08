@@ -23,3 +23,8 @@ var injection = receipt
 injection.merchant = "=FORMULA(\"X\")"
 check(injection.csv.contains("'=FORMULA(\"\"X\"\")"), "CSV escaping and formula neutralization")
 check(ReceiptFields.suggest(from: "2026-02-28\n产品介绍\n编号不详").reference.isEmpty, "missing invoice number stays empty")
+
+let tags = DocumentTags.parse(" 合同，合同、Ａ区,ａ区\n票据\r\n")
+check(tags == ["合同", "Ａ区", "票据"], "normalize tags while preserving display spelling")
+check(DocumentTags.parse(tags.joined(separator: "\n")) == tags, "stable persistence of user tags")
+check(DocumentTags.unique(tags + ["a区", "差旅"]) == tags + ["差旅"], "merge without dropping tags")

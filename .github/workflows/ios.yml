@@ -1,0 +1,132 @@
+name: Package Paperfolio iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify, export a signed App Store IPA, or distribute it through internal TestFlight
+        type: choice
+        options: [verify, package, testflight]
+        default: verify
+        required: true
+      build_number:
+        description: "Optional positive build number. TestFlight defaults to the next free number for this iOS version."
+        type: string
+        required: false
+      internal_group:
+        description: "Exact TestFlight internal group name (testflight mode only)"
+        type: string
+        default: Paperfolio Internal
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paperfolio-ios-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 110
+    env:
+      BUNDLE_ID_PREFIX: ${{ vars.IOS_BUNDLE_ID || 'app.paperfolio.scanner' }}
+      MODE: ${{ inputs.mode }}
+      REQUESTED_BUILD: ${{ inputs.build_number }}
+      INTERNAL_GROUP: ${{ inputs.internal_group }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      FLATLY_SKIP_PENCILKIT: "1"
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_OPT_OUT_USAGE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check release inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$MODE" =~ ^(verify|package|testflight)$ ]]
+          if [[ -n "$REQUESTED_BUILD" && ! "$REQUESTED_BUILD" =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo "::error::build_number must be an integer from 1 through 9999"
+            exit 1
+          fi
+          [[ "$BUNDLE_ID_PREFIX" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "::error::Invalid Bundle ID"; exit 1; }
+          if [[ "$MODE" == testflight && -z "$INTERNAL_GROUP" ]]; then
+            echo "::error::Supply the exact internal TestFlight group name"
+            exit 1
+          fi
+          python3 scripts/ci/signing.py metadata
+
+      - name: Validate and install signing material
+        if: inputs.mode != 'verify'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
+        run: python3 scripts/ci/signing.py install
+
+      - uses: ruby/setup-ruby@v1
+        if: inputs.mode == 'testflight'
+        with:
+          ruby-version: '3.4'
+
+      - name: Check App Store Connect and reserve the intended version locally
+        if: inputs.mode == 'testflight'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          for k in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_CONTENT; do
+            [[ -n "${!k}" ]] || { echo "::error::Missing $k"; exit 1; }
+          done
+          bundle config set --local path "$RUNNER_TEMP/ship-gems"
+          bundle install --jobs 4 --retry 2
+          bundle exec fastlane ios preflight
+
+      - name: Compile for iPhone and run Apple platform tests
+        uses: ./.github/actions/verify-ios
+
+      - name: Save unsigned build and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paperfolio-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Sign, archive and export IPA
+        if: inputs.mode != 'verify'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/ci/archive-ios.sh
+
+      - name: Save signed App Store IPA
+        if: inputs.mode != 'verify'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paperfolio-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            delivery/Paperfolio.ipa
+            delivery/Paperfolio.ipa.sha256
+            delivery/build.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload and confirm the exact build in the internal group
+        if: inputs.mode == 'testflight'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: bundle exec fastlane ios internal
+
+      - name: Remove temporary signing material
+        if: always() && inputs.mode != 'verify'
+        run: python3 scripts/ci/signing.py cleanup

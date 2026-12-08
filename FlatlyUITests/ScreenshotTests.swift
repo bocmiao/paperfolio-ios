@@ -60,7 +60,9 @@ final class ScreenshotTests: XCTestCase {
         let app = launch()
         waitForLibrary(app)
         capture("01-library", in: app, after: ["library.documentCard"])
-        let folder = element(id: "library.folderRow", labelPrefix: healthFolder, in: app)
+        tap("library.tools", in: app)
+        tap("library.tools.folders", in: app)
+        let folder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "library.tools.folder.", healthFolder)).firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: timeout), "The \(healthFolder) folder should be listed.")
         folder.tap()
         _ = app.navigationBars[healthFolder].waitForExistence(timeout: timeout)
@@ -154,8 +156,9 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(element(id: "library.documentCard", labelPrefix: leaseTitle, in: app).exists,
                       "The lease should still be in the library.")
 
-        // Recently Deleted is the last row of the Folders section.
-        tap("library.recentlyDeletedRow", in: app)
+        tap("library.tools", in: app)
+        tap("library.tools.folders", in: app)
+        tap("library.tools.recentlyDeleted", in: app)
         capture("28-recently-deleted", in: app, after: ["recentlyDeleted.row", "recentlyDeleted.restoreAll"])
         let rowID = "recentlyDeleted.row"
         // Distinct titles: a row may be exposed together with a wrapper carrying its identifier.
@@ -288,7 +291,7 @@ final class ScreenshotTests: XCTestCase {
     func test13ExportSheet() throws {
         let app = launch()
         openExportSheet(leaseTitle, in: app)
-        capture("13-export-sheet", in: app, after: ["export.formatPicker", "export.doneButton"])
+        capture("13-export-sheet", in: app, after: ["export.format.pdf", "export.actionButton"])
     }
 
     /// The export sheet's PDF password screen before typing (iOS leaves secure-field text out of
@@ -298,6 +301,7 @@ final class ScreenshotTests: XCTestCase {
     func test13cExportPassword() throws {
         let app = launch()
         openExportSheet(leaseTitle, in: app)
+        tap("export.advancedOptions", in: app)
         tap("export.passwordRow", in: app)
         capture("29-export-password", in: app, after: ["export.password.field", "export.password.confirmField"])
         tap("export.password.field", in: app)
@@ -444,10 +448,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func openDocument(_ titlePrefix: String, in app: XCUIApplication) {
         waitForLibrary(app)
-        var card = element(id: "library.documentCard", labelPrefix: titlePrefix, in: app)
-        if !card.waitForExistence(timeout: 3) {
-            card = element(id: "library.recentCard", labelPrefix: titlePrefix, in: app)
-        }
+        let card = element(id: "library.documentCard", labelPrefix: titlePrefix, in: app)
+        for _ in 0..<8 where !card.exists || !card.isHittable { app.swipeUp() }
         XCTAssertTrue(card.waitForExistence(timeout: timeout), "The document “\(titlePrefix)…” should be in the library.")
         card.tap()
         XCTAssertTrue(element(id: "document.pageCard.1", in: app).waitForExistence(timeout: timeout), "The document's pages should be shown.")

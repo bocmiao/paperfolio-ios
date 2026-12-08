@@ -12,7 +12,7 @@ struct CameraPermissionView: View {
         ContentUnavailableView {
             Label("Camera Access Needed", systemImage: "camera.fill")
         } description: {
-            Text("Offscan needs the camera to scan documents. Allow camera access for Offscan in Settings. Photos never leave your device.")
+            Text("Allow camera access in Settings to scan paper documents on this device.")
         } actions: {
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

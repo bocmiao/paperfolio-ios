@@ -35,8 +35,8 @@ final class CameraController {
     private(set) var interruption: CameraInterruption?
     var flashMode: CameraFlashMode = .auto
     var isAutoCaptureEnabled = true
-    /// Auto-capture is suspended (a dialog covers the camera, or the app isn't active). The shutter
-    /// still works. Set with `setAutoCapturePaused(_:)`.
+    /// The scene is inactive or a sheet or dialog covers the camera. All three shutter paths
+    /// pause together until the live view is available again.
     private(set) var isAutoCapturePaused = false
 
     /// Receives each photo's encoded data, in shutter order.
@@ -86,7 +86,7 @@ final class CameraController {
     #endif
 
     /// The shutter (and auto-capture) can take a photo: running and not interrupted.
-    var isCaptureAvailable: Bool { status == .running && interruption == nil }
+    var isCaptureAvailable: Bool { status == .running && interruption == nil && capturesInFlight == 0 }
 
     /// The current outline, if it belongs to the orientation the screen is shown in.
     var liveDetection: LiveDetectionUpdate? {
@@ -222,7 +222,7 @@ final class CameraController {
 
     /// Takes a photo now (shutter button, or auto-capture). Works while running and not interrupted.
     func takePhoto() {
-        guard status == .running, interruption == nil else { return }
+        guard isCaptureAvailable, !isAutoCapturePaused else { return }
         captureCount += 1
         cooldownUntil = Date().addingTimeInterval(Self.cooldown)
         capturedQuad = liveDetection?.quad

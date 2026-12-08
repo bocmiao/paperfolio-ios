@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import FlatlyCore
 import UniformTypeIdentifiers
 
@@ -33,54 +34,93 @@ struct OfficeWorkspace: View {
     let document: ScanDocument
     @Environment(AppServices.self) private var services
     @State private var format = OfficeFormat.docx
-    @State private var exporting = false
     @State private var exportTask: Task<Void, Never>?
     @State private var payload: OfficeFile?
     @State private var saving = false
+    @State private var savedName: String?
     @State private var errorText: String?
+
+    private var needsText: Bool { document.pages.contains { $0.ocr == nil || $0.ocr?.recognitionFailed == true } }
+
+    private var tabular: Bool { format == .xlsx || format == .csv }
 
     var body: some View {
         List {
-            Section("输出格式") {
+            Section {
                 Picker("文件类型", selection: $format) {
-                    ForEach(OfficeFormat.allCases) { Text("\($0.title)（\($0.rawValue.uppercased())）").tag($0) }
-                }
-                Text(format.details).font(.footnote).foregroundStyle(.secondary)
+                    ForEach(OfficeFormat.allCases) { option in
+                        Text("\(option.title) · \(option.rawValue.uppercased())").tag(option)
+                    }
+                }.pickerStyle(.navigationLink)
+            } header: { Text("输出格式") } footer: { Text(format.details) }
+            if needsText {
+                Section {
+                    NavigationLink { OCRTextView(document: document) } label: {
+                        Label("前往提取文字", systemImage: "text.viewfinder")
+                    }.accessibilityIdentifier("office.extractText")
+                } footer: { Text("Office 文件需要文字。提取后返回此处校对并保存。") }
             }
-            Section("校对扫描页") {
+            Section {
                 ForEach(document.orderedPages) { page in
                     if let result = page.ocr, result.recognitionFailed != true {
-                        if format == .xlsx || format == .csv {
-                            NavigationLink("第 \(page.index + 1) 页 · 校对表格") {
-                                OfficeTableEditor(page: page, result: result)
-                            }
+                        if tabular {
+                            NavigationLink { OfficeTableEditor(page: page, result: result) } label: {
+                                reviewRow(page: page, symbol: "tablecells", detail: result.tableOverride == nil ? "校对表格" : "已校对表格")
+                            }.accessibilityIdentifier("office.review.\(page.index + 1)")
                         } else if !result.lines.isEmpty {
-                            NavigationLink("第 \(page.index + 1) 页 · 校对 \(result.lines.count) 行文字") {
-                                OCRLineReview(page: page, result: result)
-                            }
+                            NavigationLink { OCRLineReview(page: page, result: result) } label: {
+                                reviewRow(page: page, symbol: "text.viewfinder",
+                                          detail: "\(result.lines.count) 行文字" + (result.manuallyReviewed == true ? " · 已校对" : " · 校对文字"))
+                            }.accessibilityIdentifier("office.review.\(page.index + 1)")
                         } else {
-                            Text("第 \(page.index + 1) 页 · 未找到文字").foregroundStyle(.secondary)
+                            reviewRow(page: page, symbol: "doc", detail: "未找到文字")
                         }
                     } else {
-                        Label("第 \(page.index + 1) 页 · 待识别", systemImage: "text.viewfinder")
+                        reviewRow(page: page, symbol: "text.viewfinder",
+                                  detail: page.ocr?.recognitionFailed == true ? "提取失败，可手动重试" : "尚未提取文字")
                     }
                 }
-            }
-            Button {
-                exportTask = Task { await prepare() }
-            } label: {
-                HStack {
-                    if exporting { ProgressView().controlSize(.small) }
-                    Label(exporting ? "正在准备文件…" : "保存 \(format.rawValue.uppercased())", systemImage: "square.and.arrow.down")
+            } header: { Text("校对扫描页 · \(document.pages.count) 页") }
+        }
+        .disabled(exportTask != nil || saving)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let savedName {
+                    Label("已保存 \(savedName)", systemImage: "checkmark.circle.fill")
+                        .font(.footnote).accessibilityIdentifier("office.savedResult")
                 }
-            }.disabled(document.pages.isEmpty || exporting)
+                if exportTask != nil {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("正在准备文件…")
+                        Spacer()
+                        Button("取消") { exportTask?.cancel() }.frame(minHeight: 44)
+                    }
+                } else {
+                    Button {
+                        savedName = nil
+                        exportTask = Task { await prepare() }
+                    } label: {
+                        Label("保存 \(format.rawValue.uppercased()) 到文件", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(document.pages.isEmpty || needsText || saving)
+                        .accessibilityIdentifier("office.saveFile")
+                }
+            }.padding(.horizontal).padding(.vertical, 8).background(.bar)
         }
         .navigationTitle("Office 导出")
-        .disabled(exporting)
+        .onChange(of: format) { savedName = nil }
         .fileExporter(isPresented: $saving, document: payload, contentType: format.contentType,
                       defaultFilename: DocumentNaming.fileName(for: document.title, pathExtension: format.rawValue)) { result in
             payload = nil
-            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { errorText = error.localizedDescription }
+            switch result {
+            case let .success(url):
+                savedName = url.lastPathComponent
+                UIAccessibility.post(notification: .announcement, argument: "已保存 \(url.lastPathComponent)")
+            case let .failure(error):
+                if (error as NSError).code != NSUserCancelledError { errorText = error.localizedDescription }
+            }
         }
         .alert("无法导出", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("好") { errorText = nil }
@@ -88,34 +128,47 @@ struct OfficeWorkspace: View {
         .onDisappear { exportTask?.cancel() }
     }
 
+    private func reviewRow(page: ScanPage, symbol: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.tint).frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("第 \(page.index + 1) 页")
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.frame(minHeight: 44).accessibilityElement(children: .combine)
+    }
+
     @MainActor private func prepare() async {
-        exporting = true
-        defer { exporting = false; exportTask = nil }
+        defer { exportTask = nil }
         let id = document.id
         let ids = document.orderedPages.map(\.id)
-        await services.assembler.recognizePendingText(forPageIDs: ids)
         guard !Task.isCancelled else { return }
-        guard let current = services.store.document(id: id), current.orderedPages.map(\.id) == ids,
+        guard let current = services.store.document(id: id), current.deletedAt == nil, current.orderedPages.map(\.id) == ids,
               current.orderedPages.allSatisfy({ $0.ocr != nil && $0.ocr?.recognitionFailed != true && !services.assembler.isRendering(pageID: $0.id) }) else {
-            errorText = "有页面尚未完成识别。请检查原图并重试，待所有页面更新后再导出。"
+            errorText = "请先提取所有页面的文字，或等待正在编辑的页面保存。"
             return
         }
+        let modified = current.modifiedAt
         let pages = current.orderedPages.compactMap { page -> OfficePage? in
             guard let result = page.ocr else { return nil }
-            let ratio = page.widthPx > 0 && page.heightPx > 0 ? Double(page.widthPx) / Double(page.heightPx) : 0.707
+            let ratio = page.widthPx > 0 && page.heightPx > 0 ? Double(page.widthPx) / Double(page.heightPx) : 210.0 / 297.0
             return OfficePage(result: result, imageAspectRatio: ratio)
         }
-        let tabular = format == .xlsx || format == .csv
         guard pages.contains(where: { page in
             tabular ? page.table.contains { $0.contains { !$0.isEmpty } } : !page.result.readableText.isEmpty
         }) else {
-            errorText = "这些页面尚无可导出的内容。可以重新识别，或在表格校对中录入单元格。"
+            errorText = tabular ? "表格中没有内容。请先打开一页填入单元格。" : "这些页面没有可导出的文字。请先检查原图或重新识别。"
             return
         }
         let chosen = format
         do {
             let data = try await Task.detached(priority: .userInitiated) { try OfficeWriter.data(format: chosen, pages: pages) }.value
             try Task.checkCancellation()
+            guard let latest = services.store.document(id: id), latest.deletedAt == nil, latest.modifiedAt == modified,
+                  latest.orderedPages.map(\.id) == ids, !ids.contains(where: { services.assembler.isRendering(pageID: $0) }) else {
+                errorText = "文档刚刚更新，请重新生成文件。"
+                return
+            }
             payload = OfficeFile(data)
             saving = true
         } catch is CancellationError {
@@ -128,56 +181,72 @@ private struct OfficeTableEditor: View {
     let page: ScanPage
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 120
+    @State private var original: OCRResult
+    @State private var initialCells: [[String]]
     @State private var cells: [[String]]
-    @State private var baseline: Data?
-    @State private var changed = false
     @State private var conflict = false
 
     init(page: ScanPage, result: OCRResult) {
         self.page = page
-        let grid = result.tableOverride ?? OfficeLayout.cells(in: result.lines)
-        _cells = State(initialValue: grid.isEmpty ? [[""]] : grid)
-        _baseline = State(initialValue: page.ocrData)
+        let grid = OfficeLayout.editableCells(result.tableOverride ?? OfficeLayout.cells(in: result.lines))
+        _original = State(initialValue: result)
+        _initialCells = State(initialValue: grid)
+        _cells = State(initialValue: grid)
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text("依文字位置推断行列。可改写单元格或补行、补列。")
+        VStack(alignment: .leading, spacing: 8) {
+            Text("按原图位置推断行列。左右滑动查看其余列。")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
             ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("行").frame(width: 34)
+                        ForEach(0..<(cells.first?.count ?? 0), id: \.self) { col in
+                            Text(OfficeWriter.columnName(col)).frame(width: columnWidth)
+                        }
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary).accessibilityHidden(true)
                     ForEach(cells.indices, id: \.self) { row in
                         HStack {
-                            Text("\(row + 1)").font(.caption).foregroundStyle(.secondary).frame(width: 32)
+                            Text("\(row + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34)
                             ForEach(cells[row].indices, id: \.self) { col in
-                                TextField("\(OfficeWriter.columnName(col))\(row + 1)", text: $cells[row][col], axis: .vertical)
-                                    .textFieldStyle(.roundedBorder).frame(width: 132)
-                                    .accessibilityLabel("第 \(row + 1) 行，第 \(col + 1) 列")
+                                let address = "\(OfficeWriter.columnName(col))\(row + 1)"
+                                TextField(address, text: $cells[row][col], axis: .vertical)
+                                    .textFieldStyle(.roundedBorder).frame(width: columnWidth)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("单元格 \(address)，第 \(row + 1) 行，第 \(col + 1) 列")
+                                    .accessibilityIdentifier("review.cell.\(address)")
                             }
                         }
                     }
-                }.padding()
-            }
+                }.padding(.horizontal)
+            }.scrollDismissesKeyboard(.interactively)
             HStack {
-                Button("添一行", systemImage: "plus") {
-                    cells.append(Array(repeating: "", count: max(1, cells.map(\.count).max() ?? 1)))
+                Button("添加行", systemImage: "plus") {
+                    cells.append(Array(repeating: "", count: cells.first?.count ?? 1))
                 }
                 Spacer()
-                Button("添一列", systemImage: "plus") { for row in cells.indices { cells[row].append("") } }
-            }.padding()
+                Button("添加列", systemImage: "plus") { for row in cells.indices { cells[row].append("") } }
+            }.buttonStyle(.bordered).padding(.horizontal).padding(.bottom, 5)
         }
-        .onChange(of: cells) { changed = true }
         .navigationTitle("第 \(page.index + 1) 页表格")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
-                    guard page.ocrData == baseline, var result = page.ocr else { conflict = true; return }
-                    result.tableOverride = cells
-                    services.store.updateOCR(page, result: result)
-                    dismiss()
-                }.disabled(!changed)
-            }
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(ReviewExitControls(changed: cells != initialCells, save: save))
+        .alert("无法保存本页表格", isPresented: $conflict) { Button("好") {} } message: {
+            Text("页面已更新或移除。可先拷贝修改后的内容，再返回检查最新原稿。")
         }
-        .alert("页面已重新识别，请返回后再校对。", isPresented: $conflict) { Button("好") {} }
+    }
+
+    private func save() {
+        guard let current = services.store.page(id: page.id), current.document?.deletedAt == nil,
+              !services.assembler.isRendering(pageID: current.id),
+              let update = OCRReviewEdits.applyingTable(cells, original: original, current: current.ocr) else {
+            conflict = true
+            return
+        }
+        services.store.updateOCR(current, result: update)
+        UIAccessibility.post(notification: .announcement, argument: "已保存第 \(current.index + 1) 页表格")
+        dismiss()
     }
 }

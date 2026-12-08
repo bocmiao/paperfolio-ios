@@ -16,11 +16,14 @@ struct LiveQuadOverlay: View {
                     in: CGRect(origin: .zero, size: geo.size)
                 )
                 let shape = LiveQuadShape(corners: corners)
-                shape
-                    .fill(Color.accentColor.opacity(0.2))
-                    .overlay(shape.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineJoin: .round)))
-                    .animation(.easeOut(duration: 0.12), value: quad)
-                    .transition(.opacity)
+                let marks = LiveQuadShape(corners: corners, cornerLength: 19)
+                ZStack {
+                    shape.stroke(.white.opacity(0.62), lineWidth: 1)
+                    marks.stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    marks.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                }
+                .animation(.easeOut(duration: 0.12), value: quad)
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: detection?.quad == nil)

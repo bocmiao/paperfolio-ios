@@ -84,7 +84,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: "Paperfolio uses the camera to scan documents. Scans are processed on your device."
-        NSLocalNetworkUsageDescription: "在你选择上传或下载时连接你指定的局域网 WebDAV 服务。"
+        NSLocalNetworkUsageDescription: "在你发起传输时连接指定的局域网 WebDAV 或 Paperless-ngx 服务。"
         NSFaceIDUsageDescription: "Paperfolio uses Face ID to unlock the app."
         NSPhotoLibraryAddUsageDescription: "Paperfolio adds exported pages to your photo library only when you choose to save them there."
         UIFileSharingEnabled: false

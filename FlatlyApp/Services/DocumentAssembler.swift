@@ -15,17 +15,22 @@ final class DocumentAssembler {
     private let store: DocumentStore
     private let processor: ScanProcessor
     /// Per page, how many times its processed image was replaced this session. A recognition that
-    /// started before a re-render read the old image, so its result is dropped (the re-render
-    /// schedules its own). In memory only: no recognition survives a relaunch.
-    @ObservationIgnored private var renderGeneration: [UUID: Int] = [:]
-    /// Per page, the recognition queued by the last edit (see `scheduleOCR(forPageID:)`). In memory only.
-    @ObservationIgnored private var scheduledOCR: [UUID: Task<Void, Never>] = [:]
+    /// started before a re-render read the old image, so its result is dropped. In memory only: no recognition survives a relaunch.
+    private var renderGeneration: [UUID: Int] = [:]
     /// Per page, the newest edit render: the next render of that page waits for it.
     @ObservationIgnored private var lastRender: [UUID: Task<Void, Error>] = [:]
     /// Per page, edit renders waiting or running (see `isRendering(pageID:)`).
     private var renderCounts: [UUID: Int] = [:]
-    /// How long an edit waits before its OCR starts, so a quick series of edits runs one recognition.
-    static let editOCRDelay: Duration = .milliseconds(1500)
+    private struct Extraction {
+        let token = UUID()
+        let version: Int
+        let original: Data?
+        let task: Task<OCRResult, Error>
+    }
+
+    private var activeExtractions: [UUID: Extraction] = [:]
+    func isRecognizing(pageID: UUID) -> Bool { activeExtractions[pageID] != nil }
+    func imageVersion(pageID: UUID) -> Int { renderGeneration[pageID, default: 0] }
 
     init(store: DocumentStore, processor: ScanProcessor) {
         self.store = store
@@ -59,85 +64,52 @@ final class DocumentAssembler {
         return (target, store.addPages(pages, to: target))
     }
 
-    /// Runs OCR for each page in the background and stores the results as they arrive.
-    func runOCR(for pages: [ScanPage]) async {
-        await runOCR(forPageIDs: pages.map(\.id))
-    }
-
-    /// Like `runOCR(forPageIDs:)`, but skips pages whose text is already there, checking right
-    /// before each page, so two loops over the same pages (e.g. a new scan's OCR and an export
-    /// waiting for it) don't recognise a page twice. Returns early when the task is cancelled.
+    /// The searchable-PDF option reuses saved results and extracts only missing pages.
     func recognizePendingText(forPageIDs ids: [UUID]) async {
         for id in ids {
-            if Task.isCancelled { return }
-            guard let page = store.page(id: id),
-                  page.ocr == nil || page.ocr?.recognitionFailed == true else { continue }
-            await runOCR(forPageIDs: [id])
+            guard !Task.isCancelled else { return }
+            _ = await extractText(forPageID: id)
         }
     }
 
-    /// Recognises a page's text after an edit, coalescing quick successive edits: each call cancels
-    /// the page's previous pending recognition and waits `editOCRDelay` first, so comparing filters
-    /// or rotating several times recognises only the final image. Runs at utility priority so it
-    /// doesn't compete with rendering, and skips the page if its text is already there (e.g. an
-    /// export recognised it meanwhile).
-    func scheduleOCR(forPageID id: UUID) {
-        scheduledOCR[id]?.cancel()
-        scheduledOCR[id] = Task(priority: .utility) { [weak self] in
-            do { try await Task.sleep(for: Self.editOCRDelay) } catch { return }
-            // A newer call cancels this task before replacing its entry: never remove that one.
-            guard !Task.isCancelled, let self else { return }
-            self.scheduledOCR[id] = nil
-            // Not cancelled past this point: Vision can't be interrupted, and a result for a
-            // replaced image is dropped by the `renderGeneration` check anyway.
-            await self.recognizePendingText(forPageIDs: [id])
+    /// Called only by a user's text extraction or searchable-PDF request. Concurrent readers
+    /// can share a Vision operation while retaining independent cancellation and persistence.
+    func extractText(forPageID id: UUID, replacing: Bool = false) async -> Bool {
+        guard !Task.isCancelled, !isRendering(pageID: id), let page = store.page(id: id) else { return false }
+        if !replacing, let result = page.ocr, result.recognitionFailed != true { return true }
+        let version = imageVersion(pageID: id)
+        let job: Extraction
+        if let existing = activeExtractions[id], existing.version == version, existing.original == page.ocrData {
+            job = existing
+        } else {
+            let processor = processor
+            job = Extraction(version: version, original: page.ocrData,
+                             task: Task { try await processor.recognizeText(pageID: id) })
+            activeExtractions[id] = job
         }
-    }
-
-    /// Runs OCR for the given page ids. Pages are re-resolved by id before each write so a page
-    /// (or its document) deleted while OCR is in flight is simply skipped, and so is a result for
-    /// an image that was re-rendered meanwhile (see `renderGeneration`).
-    func runOCR(forPageIDs ids: [UUID]) async {
-        for id in ids {
-            guard let initial = store.page(id: id) else { continue }
-            let originalOCR = initial.ocrData
-            let generation = renderGeneration[id, default: 0]
-            var result: OCRResult
-            do {
-                result = try await processor.recognizeText(pageID: id)
-            } catch {
-                result = .empty
-                result.recognitionFailed = true
+        defer { if activeExtractions[id]?.token == job.token { activeExtractions[id] = nil } }
+        let outcome = await job.task.result
+        guard !Task.isCancelled, !isRendering(pageID: id), imageVersion(pageID: id) == job.version,
+              let current = store.page(id: id) else { return false }
+        if current.ocrData != job.original {
+            return current.ocr.map { $0.recognitionFailed != true } ?? false
+        }
+        switch outcome {
+        case let .success(result):
+            store.updateOCR(current, result: result)
+            return true
+        case .failure:
+            // A failed rerun leaves any existing, manually reviewed text and cells intact.
+            if current.ocr == nil || current.ocr?.recognitionFailed == true {
+                var failure = OCRResult.empty
+                failure.recognitionFailed = true
+                store.updateOCR(current, result: failure)
             }
-            // Several recognitions of one page can overlap (edits, startup, "Run Text Recognition Again") and they
-            // finish in any order: text from a replaced image must never overwrite the current one.
-            guard renderGeneration[id, default: 0] == generation, let page = store.page(id: id),
-                  page.ocrData == originalOCR else { continue }
-            store.updateOCR(page, result: result)
+            return false
         }
     }
 
-    /// Applies a new recipe: re-renders the page files, stores the recipe, then re-runs OCR.
-    func apply(recipe: PageRenderRecipe, to page: ScanPage) async throws {
-        let id = page.id
-        try await applyDeferringOCR(recipe: recipe, to: page)
-        await runOCR(forPageIDs: [id])
-    }
-
-    /// Re-adjusts corners of an imported page.
-    func readjustCorners(_ page: ScanPage, quad: Quadrilateral) async throws {
-        let id = page.id
-        try await readjustCornersDeferringOCR(page, quad: quad)
-        await runOCR(forPageIDs: [id])
-    }
-
-    // MARK: Editor helpers
-
-    /// Like `apply(recipe:to:)` but returns as soon as the page files are re-rendered and the
-    /// recipe is stored, without waiting for OCR. Callers should follow up with
-    /// `scheduleOCR(forPageID:)` so the text layer matches the new image. Runs after any edit
-    /// render of the same page still in progress. Throws (and writes nothing) when the page's
-    /// image folder is gone because the page was deleted meanwhile.
+    /// Renders the changed page, stores its recipe and invalidates its old text layer.
     func applyDeferringOCR(recipe: PageRenderRecipe, to page: ScanPage) async throws {
         let id = page.id
         let processor = processor
@@ -146,12 +118,9 @@ final class DocumentAssembler {
             // The page may have been deleted while rendering; never write to a stale model object.
             guard let page = store.page(id: id) else { return }
             store.updateRecipe(page, recipe: recipe, widthPx: size.width, heightPx: size.height)
-            // Geometry may have changed; the old text layer no longer matches the image.
-            didReplaceImage(of: page)
         }
     }
 
-    /// Like `readjustCorners(_:quad:)` but without waiting for OCR (see `applyDeferringOCR`).
     /// New corners change the page's shape, so any crop rectangle and signature placement made for
     /// the old shape are dropped. The recipe is read when the render starts (after any earlier
     /// edit render of the page), so a filter set just before is kept.
@@ -165,9 +134,7 @@ final class DocumentAssembler {
             recipe.signature = nil
             let size = try await processor.readjustCorners(pageID: id, quad: quad, recipe: recipe)
             guard let page = store.page(id: id) else { return }
-            store.updateQuad(page, quad: quad)
-            store.updateRecipe(page, recipe: recipe, widthPx: size.width, heightPx: size.height)
-            didReplaceImage(of: page)
+            store.updateRecipe(page, recipe: recipe, widthPx: size.width, heightPx: size.height, quad: quad)
         }
     }
 
@@ -181,7 +148,31 @@ final class DocumentAssembler {
         renderCounts[id, default: 0] += 1
         let task = Task<Void, Error> {
             _ = await previous?.result
-            try await work()
+            guard let current = store.page(id: id) else { return }
+            renderGeneration[id, default: 0] += 1
+            guard let original = current.ocr else {
+                try store.invalidateTextForImageChange(current)
+                try await work()
+                return
+            }
+            // PageImageStore replaces the processed file atomically. Mapping the old file keeps
+            // its bytes available only while editing a previously recognised page.
+            let url = store.imageStore.url(for: id, kind: .processed)
+            let snapshot = try? await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+            guard let ready = store.page(id: id) else { return }
+            try store.invalidateTextForImageChange(ready)
+            do { try await work() }
+            catch {
+                if let snapshot {
+                    let unchanged = await Task.detached {
+                        (try? Data(contentsOf: url, options: .mappedIfSafe)) == snapshot
+                    }.value
+                    if unchanged, let page = store.page(id: id), page.ocrData == nil {
+                        store.updateOCR(page, result: original)
+                    }
+                }
+                throw error
+            }
         }
         lastRender[id] = task
         defer {
@@ -192,10 +183,4 @@ final class DocumentAssembler {
         try await task.value
     }
 
-    /// The page's processed image was just replaced: clear its text and invalidate any recognition
-    /// still running on the old image.
-    private func didReplaceImage(of page: ScanPage) {
-        renderGeneration[page.id, default: 0] += 1
-        store.clearOCR(page)
-    }
 }

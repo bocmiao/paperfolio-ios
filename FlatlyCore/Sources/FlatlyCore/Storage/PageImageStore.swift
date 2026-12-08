@@ -4,7 +4,8 @@ import Foundation
 /// the hidden `<root>/.trash` until `emptyTrash()` erases them (`moveToTrash(pageID:)`).
 public struct PageImageStore: Sendable {
     public enum Kind: String, Sendable, CaseIterable {
-        /// Untouched imported photo (imports only).
+        /// Original photo bytes, a full-size VisionKit page, or a single source PDF/TIFF page.
+        /// The stable filename is historical; readers detect the stored format by content.
         case source
         /// Perspective-corrected, unfiltered, unrotated page.
         case original

@@ -10,6 +10,22 @@ enum StudioMode: String, CaseIterable, Sendable {
     case redact = "遮敏"
 }
 
+enum StudioComparison: String, CaseIterable, Sendable {
+    case result = "处理效果"
+    case input = "处理前"
+    case original = "来源原图"
+
+    func storedImage(for pageID: UUID, in store: PageImageStore) -> PageImageStore.Kind? {
+        switch self {
+        case .result: nil
+        case .input: .processed
+        case .original:
+            // Imported photos may retain the full frame. VisionKit supplies an already cropped scan.
+            store.exists(for: pageID, kind: .source) ? .source : .original
+        }
+    }
+}
+
 struct StudioInput: Sendable {
     let id: UUID
     let pageNumber: Int
@@ -47,20 +63,23 @@ struct StudioPageService: Sendable {
         if mode == .worksheet {
             var recipe = page.recipe
             recipe.filter = .original
+            recipe.adjustments = .none
             let original = try await processor.loadImage(pageID: page.id, kind: .original, maxDimension: limit)
             return try PageRenderer().render(original, recipe: recipe)
         }
         return try await processor.loadImage(pageID: page.id, kind: .processed, maxDimension: limit)
     }
 
-    func preview(_ page: StudioInput, operation: StudioOperation, before: Bool) async throws -> StudioPreview {
+    func preview(_ page: StudioInput, operation: StudioOperation, comparison: StudioComparison) async throws -> StudioPreview {
+        if let kind = comparison.storedImage(for: page.id, in: processor.imageStore) {
+            return StudioPreview(image: try await processor.loadImage(pageID: page.id, kind: kind, maxDimension: 1400))
+        }
         if operation.mode == .redact {
             let data = try processor.imageStore.read(for: page.id, kind: .processed)
             return StudioPreview(image: try ImageCodec().decode(data, maxDimension: 1400),
                                  digest: Data(SHA256.hash(data: data)))
         }
         let image = try await base(page, mode: operation.mode, limit: 1400)
-        guard !before else { return StudioPreview(image: image) }
         try Task.checkCancellation()
         switch operation.mode {
         case .worksheet:
@@ -108,8 +127,8 @@ struct StudioPageService: Sendable {
         }
     }
 
-    func writeRedactions(_ pages: [StudioInput]) async throws -> [URL] {
-        let directory = try ScanProcessor.makeExportDirectory()
+    func writeRedactions(_ pages: [StudioInput], documentID: UUID) async throws -> [URL] {
+        let directory = try ScanProcessor.makeExportDirectory(for: documentID)
         var result: [URL] = []
         do {
             for page in pages {

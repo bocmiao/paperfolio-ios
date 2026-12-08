@@ -11,6 +11,8 @@ $files = @(
     "FlatlyCore/Sources/FlatlyCore/Imaging/Rotation.swift",
     "FlatlyCore/Sources/FlatlyCore/OCR/OCRResult.swift",
     "FlatlyCore/Sources/FlatlyCore/OCR/OCRResult+ReadableText.swift",
+    "FlatlyApp/Features/OCRText/OCRLineReview.swift",
+    "FlatlyApp/Features/Export/ExportFormat.swift",
     "FlatlyApp/Features/Office/OfficeLayout.swift",
     "FlatlyApp/Features/Office/OfficeArchive.swift",
     "FlatlyApp/Features/Office/OfficeWriter.swift",
@@ -23,3 +25,5 @@ if ($LASTEXITCODE) { throw "Swift compilation failed" }
 if ($LASTEXITCODE) { throw "Office smoke test failed" }
 & $Python -X utf8 (Join-Path $PSScriptRoot "verify.py") $output
 if ($LASTEXITCODE) { throw "Office reader verification failed" }
+& $Python -X utf8 (Join-Path $PSScriptRoot "verify_ocr_triggers.py")
+if ($LASTEXITCODE) { throw "Unexpected text-recognition trigger" }

@@ -8,13 +8,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paperfolio uses the camera to scan documents. Images never leave your device."
+            "value": "Paperfolio uses the camera to scan paper documents. Scans are processed on your device."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paperfolio używa aparatu do skanowania dokumentów. Zdjęcia nigdy nie opuszczają Twojego urządzenia."
+            "value": "Paperfolio używa aparatu do skanowania dokumentów. Skany są przetwarzane na Twoim urządzeniu."
           }
         },
         "zh-Hans": {
@@ -93,6 +93,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "扫描文稿"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "comment": "Local network access for a user-selected document transfer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to your local WebDAV or Paperless-ngx server when you start a transfer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Połączenie z lokalnym serwerem WebDAV lub Paperless-ngx podczas przesyłania dokumentu na Twoje żądanie."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你发起传输时连接指定的局域网 WebDAV 或 Paperless-ngx 服务。"
           }
         }
       }

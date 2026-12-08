@@ -33,3 +33,12 @@ TestFixtures/private/
 # Shared ready-to-open project; only local Xcode user data is ignored.
 !Paperfolio.xcodeproj/
 **/xcuserdata/
+
+# Local release credentials and signing output
+*.p8
+*.p12
+*.mobileprovision
+/cert/
+/delivery/
+/.bundle/
+/vendor/bundle/

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The document's page count and creation date (plus "Recognizing text…" while OCR is pending),
+/// The document's page count and creation date (plus "Recognizing text…" during explicit extraction),
 /// shown above the page grid so the navigation bar only has to fit the title. No fixed sizes or
 /// line limits: it wraps at large Dynamic Type sizes.
 struct DocumentSummaryHeader: View {

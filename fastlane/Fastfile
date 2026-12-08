@@ -1,0 +1,100 @@
+# TestFlight upload adapted from bocmiao/ios-ship (Apache-2.0).
+# Paperfolio also checks the IPA identity, exact build and internal group.
+default_platform(:ios)
+require "json"
+
+def paperfolio_api_key
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_content: ENV.fetch("ASC_KEY_CONTENT"),
+    is_key_content_base64: true,
+    duration: 1200,
+    in_house: false
+  )
+end
+
+def paperfolio_app
+  app = Spaceship::ConnectAPI::App.find(ENV.fetch("BUNDLE_ID_PREFIX"))
+  UI.user_error!("Create the matching app record in App Store Connect first") unless app
+  app
+end
+
+def group_for(app)
+  name = ENV.fetch("INTERNAL_GROUP")
+  matches = app.get_beta_groups.select { |group| group.name == name }
+  UI.user_error!("The chosen group name is ambiguous or belongs to external testing") if matches.length > 1 || matches.any? { |group| !group.is_internal_group }
+  matches.first
+end
+
+def matching_builds(app, number = nil)
+  Spaceship::ConnectAPI::Build.all(
+    app_id: app.id, version: ENV.fetch("APP_VERSION"), platform: "IOS",
+    build_number: number, includes: "preReleaseVersion", limit: 200
+  )
+end
+
+def wait_for_exact_build(app, number)
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30 * 60
+  loop do
+    matches = matching_builds(app, number)
+    UI.user_error!("Ambiguous App Store Connect build") if matches.length > 1
+    build = matches.first
+    return build if build && build.processing_state == "VALID"
+    if build && ["INVALID", "FAILED"].include?(build.processing_state)
+      UI.user_error!("Apple reported #{build.processing_state} for build #{number}")
+    end
+    if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+      UI.user_error!("Apple is still processing #{ENV.fetch('APP_VERSION')} (#{number}); check this build in TestFlight before uploading again")
+    end
+    sleep(20)
+  end
+end
+
+platform :ios do
+  lane :preflight do
+    paperfolio_api_key
+    app = paperfolio_app
+    group_for(app)
+    existing = matching_builds(app)
+    used = existing.map { |build| Gem::Version.new(build.version) }
+    top = used.max
+    requested = ENV.fetch("REQUESTED_BUILD", "")
+    number = if requested.empty?
+               [ENV.fetch("SHIP_BUILD").split(".").first.to_i, (top ? top.segments.first + 1 : 1)].max
+             else
+               Integer(requested, 10)
+             end
+    UI.user_error!("The requested build must be a free number above the existing builds in this iOS version") if number < 1 || number > 9999 || (top && Gem::Version.new(number.to_s) <= top)
+    File.open(ENV.fetch("GITHUB_ENV"), "a") { |f| f.puts("SHIP_BUILD=#{number}") }
+    UI.message("Verified App Store Connect record and selected build #{number}.")
+  end
+
+  lane :internal do
+    key = paperfolio_api_key
+    app = paperfolio_app
+    group_for(app)
+    number = ENV.fetch("SHIP_BUILD")
+    UI.user_error!("Another job has already uploaded this build number") unless matching_builds(app, number).empty?
+    ipa = File.join(ENV.fetch("GITHUB_WORKSPACE"), "delivery", "Paperfolio.ipa")
+    upload_to_testflight(
+      api_key: key, ipa: ipa, skip_waiting_for_build_processing: true, skip_submission: true
+    )
+    build = wait_for_exact_build(app, number)
+    group = group_for(app) || app.create_beta_group(group_name: ENV.fetch("INTERNAL_GROUP"), is_internal_group: true, public_link_enabled: false)
+    UI.user_error!("Unable to resolve the requested internal group") unless group && group.is_internal_group
+    present = -> { group.fetch_builds.any? { |member| member.id == build.id } }
+    unless present.call
+      begin
+        build.add_beta_groups(beta_groups: [group])
+      rescue StandardError => error
+        raise error unless present.call
+      end
+    end
+    confirmed = 12.times.any? { |attempt| sleep(5) unless attempt.zero?; present.call }
+    UI.user_error!("Upload processed but group membership was not confirmed; check build #{number} in App Store Connect") unless confirmed
+    File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |f|
+      f.puts("TestFlight processed iOS #{ENV.fetch('APP_VERSION')} (#{number}); internal group membership confirmed for build ID \x60#{build.id}\x60.")
+    end
+  end
+end

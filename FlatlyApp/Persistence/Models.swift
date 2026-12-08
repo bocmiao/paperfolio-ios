@@ -46,6 +46,18 @@ final class ScanDocument {
         self.deletedAt = nil
     }
 
+    // Optional storage also represents documents created before tagging was introduced.
+    var storedTags: String? = nil
+    var favoriteFlag: Bool? = nil
+    var isFavorite: Bool { favoriteFlag == true }
+    var tags: [String] {
+        get { storedTags.map(DocumentTags.parse) ?? [] }
+        set {
+            let result = DocumentTags.unique(newValue)
+            storedTags = result.isEmpty ? nil : result.joined(separator: "\n")
+        }
+    }
+
     /// Pages in display order.
     var orderedPages: [ScanPage] { pages.sorted { $0.index < $1.index } }
 }

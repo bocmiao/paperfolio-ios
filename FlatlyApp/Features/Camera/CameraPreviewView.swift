@@ -1,4 +1,6 @@
 import AVFoundation
+import AVKit
+import FlatlyCore
 import SwiftUI
 import UIKit
 
@@ -10,6 +12,9 @@ struct CameraPreviewView: UIViewRepresentable {
     /// Changes when the session (re)starts, so the preview connection's rotation is re-applied.
     let isRunning: Bool
     let onOrientationChange: (CameraOrientation) -> Void
+    let isShutterEnabled: Bool
+    let captureCountWhenReady: () -> Int?
+    let onHardwareShutter: () -> Void
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
@@ -17,11 +22,13 @@ struct CameraPreviewView: UIViewRepresentable {
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
         view.onOrientationChange = onOrientationChange
+        view.configureShutter(enabled: isShutterEnabled, count: captureCountWhenReady, capture: onHardwareShutter)
         return view
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {
         view.onOrientationChange = onOrientationChange
+        view.configureShutter(enabled: isShutterEnabled, count: captureCountWhenReady, capture: onHardwareShutter)
         view.applyOrientation()
     }
 
@@ -29,6 +36,46 @@ struct CameraPreviewView: UIViewRepresentable {
     final class PreviewView: UIView {
         var onOrientationChange: ((CameraOrientation) -> Void)?
         private var reportedOrientation: CameraOrientation?
+        private var shutterInteraction: (any UIInteraction)?
+        private var shutterAllowed = false
+        private var captureCountWhenReady: (() -> Int?)?
+        private var onHardwareShutter: (() -> Void)?
+        private var press = HardwareShutterPress()
+
+        func configureShutter(enabled: Bool, count: @escaping () -> Int?, capture: @escaping () -> Void) {
+            shutterAllowed = enabled
+            captureCountWhenReady = count
+            onHardwareShutter = capture
+            if #available(iOS 17.2, *), shutterInteraction == nil {
+                let interaction = AVCaptureEventInteraction { [weak self] event in
+                    guard let self else { return }
+                    guard self.window != nil, self.shutterAllowed, let count = self.captureCountWhenReady?() else {
+                        self.press.cancel()
+                        return
+                    }
+                    switch event.phase {
+                    case .began: self.press.begin(at: count)
+                    case .ended:
+                        if self.press.release(at: count) { self.onHardwareShutter?() }
+                    case .cancelled: self.press.cancel()
+                    @unknown default: self.press.cancel()
+                    }
+                }
+                interaction.isEnabled = false
+                addInteraction(interaction)
+                shutterInteraction = interaction
+            }
+            updateShutterAvailability()
+        }
+
+        private func updateShutterAvailability() {
+            let enabled = shutterAllowed && window != nil
+            if !enabled { press.cancel() }
+            if #available(iOS 17.2, *), let interaction = shutterInteraction as? AVCaptureEventInteraction,
+               interaction.isEnabled != enabled {
+                interaction.isEnabled = enabled
+            }
+        }
 
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
 
@@ -39,6 +86,7 @@ struct CameraPreviewView: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            updateShutterAvailability()
             applyOrientation()
         }
 

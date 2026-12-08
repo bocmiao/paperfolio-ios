@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 import FlatlyCore
 
 /// Offscan's full-screen document camera: live preview with the detected sheet outlined, flash and
@@ -25,18 +26,29 @@ struct DocumentCameraScreen: View {
     let onDone: () -> Void
     /// Removes one photo (a `CameraPageQueue.Shot` id).
     let onDelete: (UUID) -> Void
+    let onAlbumError: (Int) -> Void
+
+    @Environment(AppServices.self) private var services
 
     @Environment(AppLockManager.self) private var lock
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
 
     @AppStorage("autoCapture") private var autoCapture = true
+    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
     @AppStorage("cameraFlash") private var flashMode: CameraFlashMode = .auto
     @State private var flashOpacity = 0.0
     @State private var showsCapturedHint = false
     @State private var capturedHintTask: Task<Void, Never>?
     @State private var isCancelDialogPresented = false
     @State private var isPagesSheetPresented = false
+    @State private var isAlbumPresented = false
+    @State private var albumSelection: [PhotosPickerItem] = []
+    @State private var pendingAlbumSelection: [PhotosPickerItem] = []
+    @State private var albumTask: Task<Void, Never>?
+    @State private var albumProgress: Int = 0
+    @State private var albumTotal: Int = 0
     /// Finish Scanning was tapped in the pages sheet: Done runs once the sheet has closed.
     @State private var finishesAfterPagesSheet = false
     /// The photo the Undo button would remove (for 3 s after it was added).
@@ -68,7 +80,7 @@ struct DocumentCameraScreen: View {
 
     private var isAutoCapturePaused: Bool {
         !isCameraAllowed || scenePhase != .active || isCancelDialogPresented || isAlertPresented
-            || isPagesSheetPresented || finishesAfterPagesSheet
+            || isPagesSheetPresented || finishesAfterPagesSheet || isAlbumPresented || !pendingAlbumSelection.isEmpty || albumTask != nil
     }
 
     /// The photo Undo would remove: the one just taken, while it is still in the session (it may
@@ -80,7 +92,7 @@ struct DocumentCameraScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.scanCanvas.ignoresSafeArea()
             switch controller.status {
             case .denied:
                 CameraPermissionView(onClose: onCancel)
@@ -90,8 +102,6 @@ struct DocumentCameraScreen: View {
                 camera
             }
         }
-        .environment(\.colorScheme, .dark)
-        .statusBarHidden()
         .task {
             controller.isAutoCaptureEnabled = autoCapture
             controller.flashMode = flashMode
@@ -116,6 +126,8 @@ struct DocumentCameraScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             capturedHintTask?.cancel()
+            albumTask?.cancel()
+            pendingAlbumSelection.removeAll()
             undoTask?.cancel()
             detectionAnnouncementTask?.cancel()
             controller.stop()
@@ -148,9 +160,7 @@ struct DocumentCameraScreen: View {
             Button("Keep Scanning", role: .cancel) {}
                 .accessibilityIdentifier("camera.keepScanning")
         }
-        // Outside the forced dark environment: the sheet follows the system appearance, matching
-        // its UIKit background. Opaque: over the live feed the iOS 26 glass at the medium detent is
-        // hard to read and shows the camera's controls blurred underneath.
+        // An opaque background keeps the live feed from showing through the pages sheet.
         // Finish Scanning only closes the sheet; Done runs from onDismiss, once the sheet is gone,
         // so the screen is never replaced while its sheet is still up.
         .sheet(isPresented: $isPagesSheetPresented, onDismiss: finishAfterPagesSheetIfRequested) {
@@ -163,55 +173,105 @@ struct DocumentCameraScreen: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(Color(uiColor: .systemGroupedBackground))
         }
+        .sheet(isPresented: $isAlbumPresented, onDismiss: importAlbumSelection) {
+            PhotoSelectionView(
+                selection: $albumSelection,
+                onCancel: { isAlbumPresented = false },
+                onAdd: {
+                    pendingAlbumSelection = albumSelection
+                    isAlbumPresented = false
+                }
+            )
+        }
     }
 
     private var camera: some View {
-        VStack(spacing: 0) {
-            topBar
-            viewfinder
-            hintLabel
-            bottomBar
-        }
-        .overlay {
-            Color.white
-                .opacity(flashOpacity)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        GeometryReader { geo in
+            if geo.size.width > geo.size.height {
+                HStack(spacing: 16) {
+                    viewfinder
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            topBar
+                            hintRow
+                            qualityControl(stacked: true)
+                            bottomBar
+                        }
+                    }
+                    .frame(width: min(geo.size.width * 0.43, 340))
+                }
+                .padding(.horizontal, 14)
+            } else if dynamicTypeSize.isAccessibilitySize {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        topBar
+                        viewfinder.frame(height: geo.size.height * 0.40)
+                        hintRow
+                        qualityControl(stacked: true)
+                        bottomBar
+                    }
+                    .padding(.horizontal, 16)
+                }
+            } else {
+                VStack(spacing: 8) {
+                    topBar
+                    viewfinder
+                    hintRow
+                    qualityControl(stacked: false)
+                    bottomBar
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 8)
+            }
         }
     }
 
     // MARK: Viewfinder
 
     private var viewfinder: some View {
-        ZStack {
-            preview
-            LiveQuadOverlay(detection: controller.liveDetection)
-            if controller.interruption?.message != nil {
-                // Hides the frozen frame, like the system Camera app.
-                Color.black.opacity(0.6)
-                    .overlay {
-                        Image(systemName: "video.slash.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.white)
+        GeometryReader { geo in
+            let sensor = controller.orientation.uprightSize(forSensorSize: controller.sensorSize)
+            let size = CameraOverlayGeometry.fittedSize(imageSize: sensor, in: geo.size)
+            Color.black
+                // These overlays receive exactly the same frame. Letterboxing around the card is
+                // outside both the AVCaptureVideoPreviewLayer and the live detector's coordinates.
+                .overlay { preview.clipped() }
+                .overlay { LiveQuadOverlay(detection: controller.liveDetection) }
+                .overlay {
+                    if controller.interruption?.message != nil {
+                        Color.black.opacity(0.6).overlay {
+                            Image(systemName: "video.slash.fill").font(.largeTitle).foregroundStyle(.white)
+                        }
+                    } else if controller.status != .running {
+                        ProgressView().controlSize(.large).tint(.white)
                     }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            if controller.status != .running {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-            }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Camera viewfinder"))
+                .accessibilityValue(viewfinderValue)
+                .accessibilityIdentifier("camera.viewfinder")
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
+                            .frame(width: 11, height: 11)
+                            .accessibilityHidden(true)
+                        Text("原彩").font(.caption.bold())
+                    }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(.white.opacity(0.94), in: Capsule())
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topTrailing) { autoCaptureButton.padding(3) }
+                .overlay {
+                    Color.white.opacity(flashOpacity).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .frame(width: size.width, height: size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
-        // Framed at the photo's aspect ratio, so the preview shows exactly what is captured.
-        .aspectRatio(controller.orientation.uprightSize(forSensorSize: controller.sensorSize), contentMode: .fit)
-        .clipped()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement()
-        .accessibilityLabel(Text("Camera viewfinder"))
-        .accessibilityValue(viewfinderValue)
-        .accessibilityIdentifier("camera.viewfinder")
     }
 
     /// The live camera preview; with the DEBUG demo library, the demo still instead.
@@ -239,7 +299,10 @@ struct DocumentCameraScreen: View {
         CameraPreviewView(
             session: controller.session,
             isRunning: controller.status == .running,
-            onOrientationChange: { controller.setOrientation($0) }
+            onOrientationChange: { controller.setOrientation($0) },
+            isShutterEnabled: canPressShutter,
+            captureCountWhenReady: { canPressShutter ? controller.captureCount : nil },
+            onHardwareShutter: requestManualPhoto
         )
     }
 
@@ -253,165 +316,244 @@ struct DocumentCameraScreen: View {
         if let message = controller.interruption?.message { return Text(message) }
         if showsCapturedHint { return Text("Captured") }
         guard controller.status == .running else { return nil }
-        guard let detection = controller.liveDetection else { return Text("Point the camera at a document") }
+        guard let detection = controller.liveDetection else {
+            if hasHardwareShutter && !controller.isAutoCaptureEnabled { return Text("对准文稿，按快门或音量键拍摄") }
+            return Text("Point the camera at a document")
+        }
         if controller.isAutoCaptureEnabled && controller.isAwaitingNextPage { return Text("Show the next page") }
-        if controller.isAutoCaptureEnabled && detection.isTooSmall { return Text("Move closer") }
+        if detection.isTooSmall { return Text("Move closer") }
+        if !controller.isAutoCaptureEnabled { return Text("Document detected") }
         return Text("Hold steady…")
     }
 
-    /// The hint capsule, or for 3 s after a photo (while that photo is still in the session) an
-    /// Undo button in the same capsule (an interruption message wins over both).
-    @ViewBuilder
-    private var hintLabel: some View {
-        if controller.interruption?.message == nil, undoableShot != nil {
-            Button(action: undo) {
-                Label("Undo", systemImage: "arrow.uturn.backward")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    // Inside the label, so the tap target is at least 44 pt tall.
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
+    private var hintRow: some View {
+        HStack(spacing: 8) {
+            if albumTask != nil {
+                ProgressView()
+                Text("正在加入 \(albumProgress)/\(albumTotal)")
+                    .font(.subheadline).monospacedDigit()
+                Spacer(minLength: 0)
+                Button("停止导入") { albumTask?.cancel() }
+                    .frame(minHeight: 44)
+            } else {
+                if controller.interruption?.message == nil, undoableShot != nil {
+                    Button(action: undo) {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                            .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Undo last photo"))
+                    .accessibilityIdentifier("camera.undo")
+                } else {
+                    if hintText != nil {
+                        Circle()
+                            .fill(controller.liveDetection == nil || controller.interruption != nil ? Color.secondary : Color.green)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                    (hintText ?? Text(verbatim: " "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("camera.hint")
+                }
+                Spacer(minLength: 0)
+                if pages.count > 0 {
+                    Button(action: onDone) {
+                        HStack(spacing: 3) {
+                            Text("继续")
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        }
+                        .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(!canFinish)
+                    .accessibilityHint("完成本批拍摄并检查扫描页")
+                    .accessibilityIdentifier("camera.done")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Undo last photo"))
-            .accessibilityIdentifier("camera.undo")
-        } else {
-            hintCapsule
-                .padding(.vertical, 10)
         }
+        .frame(minHeight: 42)
     }
-
-    private var hintCapsule: some View {
-        (hintText ?? Text(verbatim: " "))
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .opacity(hintText == nil ? 0 : 1)
-            .animation(.easeInOut(duration: 0.2), value: hintText)
-            .accessibilityIdentifier("camera.hint")
-    }
-
-    // MARK: Bars
 
     private var topBar: some View {
-        HStack(spacing: 20) {
+        HStack(spacing: 8) {
             Button(action: cancel) {
-                Text("Cancel")
+                Image(systemName: "xmark").font(.body.weight(.medium))
+                    .frame(width: 34, height: 34)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(Text("Cancel"))
             .accessibilityIdentifier("camera.cancel")
-            Spacer()
-            Button {
-                flashMode = flashMode.next
-            } label: {
-                Image(systemName: flashMode.systemImage)
-                    .font(.title3)
+            Spacer(minLength: 0)
+            Text("Scan a Document")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button { flashMode = flashMode.next } label: {
+                Image(systemName: flashMode.systemImage).font(.body.weight(.medium))
+                    .frame(width: 34, height: 34)
+                    .background(Color(uiColor: .secondarySystemBackground), in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(Text("Flash"))
             .accessibilityValue(Text(flashMode.accessibilityValue))
             .accessibilityIdentifier("camera.flash")
-            Button {
-                autoCapture.toggle()
-            } label: {
-                Text("Auto")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(autoCapture ? Color.black : Color.primary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(autoCapture ? Color.yellow : Color.clear))
-                    .overlay(Capsule().stroke(Color.primary.opacity(autoCapture ? 0 : 0.6), lineWidth: 1))
-                    .frame(minHeight: 44)
-            }
-            .accessibilityLabel(Text("Auto-capture"))
-            .accessibilityValue(Text(autoCapture ? "On" : "Off"))
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityHint(Text("Takes the photo automatically when the document is held steady."))
-            .accessibilityIdentifier("camera.auto")
         }
-        .tint(.primary)
-        .padding(.horizontal)
-        .padding(.top, 4)
+        .buttonStyle(.plain)
+        .padding(.vertical, 3)
+    }
+
+    private var autoCaptureButton: some View {
+        Button { autoCapture.toggle() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: autoCapture ? "viewfinder" : "hand.tap")
+                autoCapture ? Text("Auto") : Text("Manual")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.74), in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Auto-capture"))
+        .accessibilityValue(Text(autoCapture ? "On" : "Off"))
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityHint(Text("Takes the photo automatically when the document is held steady."))
+        .accessibilityIdentifier("camera.auto")
+    }
+
+    private func qualityControl(stacked: Bool) -> some View {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Text("扫描清晰度").font(.subheadline.weight(.semibold))
+            HStack(spacing: 2) {
+                ForEach(ScanQuality.allCases, id: \.self) { quality in
+                    let selected = quality == scanQuality
+                    Button { scanQuality = quality } label: {
+                        Text(quality.title)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 36)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color(uiColor: .systemBackground))
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue("最长边 \(String(quality.maxPixelDimension)) 像素")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityHint("应用于本批全部页面")
+                    .accessibilityIdentifier("camera.quality.\(quality.rawValue)")
+                }
+            }
+            .padding(.horizontal, 4)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 11))
+        }
     }
 
     private var bottomBar: some View {
-        HStack {
-            thumbnail
-                .frame(maxWidth: .infinity, alignment: .leading)
-            ShutterButton(
-                progress: controller.autoCaptureProgress,
-                isEnabled: controller.isCaptureAvailable,
-                action: { controller.takePhoto() }
-            )
-            Button(action: onDone) {
-                Text("Done")
-                    .font(.headline)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .disabled(!canFinish)
-            // Outside the button: the bar keeps three equal columns, only the label is tappable.
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .accessibilityIdentifier("camera.done")
-        }
-        .tint(.primary)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
-    }
-
-    @ViewBuilder
-    private var thumbnail: some View {
-        if pages.count > 0 {
+        HStack(spacing: 8) {
             Button {
-                isPagesSheetPresented = true
+                albumSelection.removeAll()
+                isAlbumPresented = true
             } label: {
-                ZStack {
-                    if let image = pages.latestThumbnail {
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Color.secondary.opacity(0.3)
-                        ProgressView()
-                    }
+                VStack(spacing: 4) {
+                    Image(systemName: "photo.on.rectangle").font(.title3)
+                    Text("相册").font(.caption)
                 }
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.white.opacity(0.8), lineWidth: 1))
-                .overlay(alignment: .topTrailing) {
-                    Text(pages.count, format: .number)
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.onAccent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.accentColor))
-                        .offset(x: 8, y: -8)
-                }
+                .frame(minWidth: 60, minHeight: 58)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Scanned Pages"))
-            .accessibilityValue(Text("\(pages.count) pages"))
-            .accessibilityHint(Text("Shows the pages taken so far."))
-            .accessibilityIdentifier("camera.thumbnail")
-        } else {
-            Color.clear.frame(width: 52, height: 52)
-                .accessibilityHidden(true)
+            .disabled(controller.capturesInFlight > 0 || albumTask != nil)
+            .accessibilityIdentifier("camera.photos")
+            .frame(maxWidth: .infinity)
+            ShutterButton(
+                progress: controller.autoCaptureProgress,
+                isEnabled: canPressShutter,
+                action: requestManualPhoto
+            )
+            .accessibilityHint(hasHardwareShutter ? Text("也可以按音量键拍摄。") : Text(verbatim: ""))
+            thumbnail.frame(maxWidth: .infinity)
         }
+        .padding(.vertical, 7)
+    }
+
+    private var thumbnail: some View {
+        Button { isPagesSheetPresented = true } label: {
+            VStack(spacing: 4) {
+                if let image = pages.latestThumbnail {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        .frame(width: 28, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.5)) }
+                } else {
+                    Image(systemName: "square.stack").font(.title3)
+                }
+                Text("查看 \(pages.count) 页").font(.caption).monospacedDigit()
+            }
+            .frame(minWidth: 60, minHeight: 58)
+        }
+        .buttonStyle(.plain)
+        .disabled(pages.count == 0 || albumTask != nil)
+        .accessibilityLabel(Text("Scanned Pages"))
+        .accessibilityValue(Text("\(pages.count) pages"))
+        .accessibilityHint(Text("Shows the pages taken so far."))
+        .accessibilityIdentifier("camera.thumbnail")
     }
 
     // MARK: Actions
 
+    private var hasHardwareShutter: Bool {
+        guard #available(iOS 17.2, *) else { return false }
+        #if DEBUG
+        if controller.demoFeed != nil { return false }
+        #endif
+        return true
+    }
+
+    private var canPressShutter: Bool { controller.isCaptureAvailable && !isAutoCapturePaused }
+
+    private func requestManualPhoto() {
+        guard canPressShutter else { return }
+        controller.takePhoto()
+    }
+
     /// At least one page, and no photo still on its way (it would miss the review).
     private var canFinish: Bool {
-        pages.count > 0 && controller.capturesInFlight == 0
+        pages.count > 0 && controller.capturesInFlight == 0 && albumTask == nil
+    }
+
+    /// Called after the picker closes. The live camera and ordered selection feed the same
+    /// staging queue. Reading one original at a time also keeps cloud-backed Photos responsive.
+    private func importAlbumSelection() {
+        let items = pendingAlbumSelection
+        pendingAlbumSelection.removeAll()
+        albumSelection.removeAll()
+        guard !items.isEmpty else { return }
+        albumTotal = items.count
+        albumProgress = 0
+        albumTask = Task { @MainActor in
+            var failures = 0
+            for (index, item) in items.enumerated() {
+                guard !Task.isCancelled else { break }
+                albumProgress = index + 1
+                do {
+                    let data = try await ImportItem.photo(item, ordinal: index + 1).loadData()
+                    guard !Task.isCancelled else { break }
+                    pages.add(data, processor: services.processor, isCameraPhoto: false)
+                } catch {
+                    if !Task.isCancelled { failures += 1 }
+                }
+            }
+            let cancelled = Task.isCancelled
+            albumTask = nil
+            if failures > 0 && !cancelled { onAlbumError(failures) }
+        }
     }
 
     private func cancel() {

@@ -3,6 +3,7 @@ import SwiftUI
 /// Root of the window: the library navigation stack plus the app lock.
 struct RootView: View {
     @Environment(AppLockManager.self) private var lock
+    @Environment(QuickActionInbox.self) private var quickActions
     @Environment(DocumentStore.self) private var store
     @Environment(AppServices.self) private var services
     @Environment(\.scenePhase) private var scenePhase
@@ -22,6 +23,15 @@ struct RootView: View {
                 }
         }
         .environment(router)
+        .safeAreaInset(edge: .bottom) {
+            if quickActions.pending == .shortcutScan && !router.path.isEmpty {
+                HStack {
+                    Text("返回资料库后开始扫描").font(.footnote)
+                    Spacer()
+                    Button("取消请求") { quickActions.pending = nil }
+                }.padding(.horizontal).background(.regularMaterial)
+            }
+        }
         .blur(radius: lock.isLocked ? 30 : 0)
         .allowsHitTesting(!lock.isLocked)
         .accessibilityHidden(lock.isLocked)

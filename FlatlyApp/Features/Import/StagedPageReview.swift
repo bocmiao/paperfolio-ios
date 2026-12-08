@@ -11,9 +11,9 @@ import FlatlyCore
 /// Confirmed pages are perspective-corrected in the background one at a time from the stored
 /// source (`finishImport`), so confirming quickly queues ids rather than decoded photos.
 ///
-/// Pages `autoAccept` vouches for (camera pages whose sheet was found) are perspective-corrected
-/// with their detected edges without being shown. "Use All" reuses a page that was already
-/// prefetched instead of staging it again.
+/// Reliably detected sheets skip the editor for the camera and, after staging, for photo/file
+/// imports that allow it. A pending discard decision holds the original stage task; Continue
+/// reuses its result and Discard cleans up its source. "Use All" also reuses prefetched pages.
 ///
 /// Pages for which `needsReview` returns false (imported PDF pages) skip the corner editor: they are
 /// prepared by `prepareUnreviewed` in the same background queue, in order with the confirmed pages,
@@ -26,7 +26,7 @@ import FlatlyCore
 /// Continue, and Discard All Pages discards everything.
 ///
 /// When everything is reviewed the corrected pages are appended to `targetDocument` (or a new
-/// document titled `newDocumentTitle`), OCR is started in an unstructured task that outlives the view, and `onComplete`
+/// document titled `newDocumentTitle`), and `onComplete`
 /// reports the document and the 0-based indices of pages that failed. Cancelling discards every
 /// staged and corrected page this view knows about and calls `onCancel`; hosts that staged pages
 /// themselves discard the rest.
@@ -63,13 +63,14 @@ struct StagedPageReview: View {
     let onCancel: @MainActor () -> Void
 
     @Environment(AppServices.self) private var services
-    @AppStorage("defaultFilter") private var defaultFilterRaw: String = ScanFilter.color.rawValue
+    let scanQuality: ScanQuality
+    let acceptsStagedDetection: Bool
 
     @State private var phase: StagedPageReviewPhase = .staging(index: 0)
     @State private var didStart = false
     /// The index `show(index:)` last started on (a prefetch never stages it a second time).
     @State private var currentIndex = -1
-    @State private var stagingTasks: [Int: Task<ScanProcessor.StagedImport?, Never>] = [:]
+    @State private var stagingTasks = StagedImportTasks()
     @State private var finishTasks: [Task<ScanProcessor.PreparedPage?, Never>] = []
     @State private var failedIndices: Set<Int> = []
     @State private var isCancelDialogPresented = false
@@ -83,6 +84,8 @@ struct StagedPageReview: View {
         pageCount: Int,
         targetDocument: ScanDocument?,
         cancelTitle: Text,
+        scanQuality: ScanQuality,
+        acceptsStagedDetection: Bool = false,
         alwaysConfirmCancel: Bool = false,
         newDocumentTitle: String? = nil,
         stage: @escaping @MainActor (Int) async throws -> ScanProcessor.StagedImport,
@@ -96,6 +99,8 @@ struct StagedPageReview: View {
         self.pageCount = pageCount
         self.targetDocument = targetDocument
         self.cancelTitle = cancelTitle
+        self.scanQuality = scanQuality
+        self.acceptsStagedDetection = acceptsStagedDetection
         self.alwaysConfirmCancel = alwaysConfirmCancel
         self.newDocumentTitle = newDocumentTitle
         self.stage = stage
@@ -183,10 +188,10 @@ struct StagedPageReview: View {
     // MARK: Flow
 
     private var recipe: PageRenderRecipe {
-        PageRenderRecipe(filter: ScanFilter(rawValue: defaultFilterRaw) ?? .color)
+        scanQuality.scanRecipe
     }
 
-    /// Stages page `index` (or uses its prefetched result) and shows the corner editor for it.
+    /// Reuses a prefetched result, then accepts a reliable outline or shows the corner editor.
     private func show(index: Int) {
         guard !isFinished else { return }
         // Don't save or open the corner editor behind the Cancel confirmation: wait for the user's answer.
@@ -212,19 +217,31 @@ struct StagedPageReview: View {
         Task {
             if let page = await autoAccepted(index) {
                 guard !isFinished else { return }
+                if isStagingCancelDialogPresented {
+                    heldIndex = index
+                    return
+                }
                 // Corrected with its detected edges, never shown (no image is decoded).
                 enqueueFinish(pageID: page.id, index: index, quad: page.quad)
                 show(index: index + 1)
                 return
             }
+            guard !isFinished else { return }
             let staged = await stagingTask(for: index).value
-            stagingTasks[index] = nil
-            guard !isFinished else {
-                if let staged { await services.processor.discardStagedImport(pageID: staged.id) }
+            // cancelAll owns every cached task and releases its file once, including pending I/O.
+            guard !isFinished else { return }
+            let action = StagedPageAction(detection: staged?.detection, automaticallyAccepts: acceptsStagedDetection,
+                                          confirmingDiscard: isStagingCancelDialogPresented)
+            stagingTasks.received(at: index, action: action)
+            if action == .hold {
+                heldIndex = index
                 return
             }
-            prefetch(index + 1)
-            if let staged {
+            if let staged, action == .save {
+                enqueueFinish(pageID: staged.id, index: index, quad: staged.detection.quad)
+                show(index: index + 1)
+            } else if let staged {
+                prefetch(index + 1)
                 phase = .adjusting(index: index, staged: staged)
             } else {
                 show(index: index + 1)
@@ -233,18 +250,17 @@ struct StagedPageReview: View {
     }
 
     private func stagingTask(for index: Int) -> Task<ScanProcessor.StagedImport?, Never> {
-        if let existing = stagingTasks[index] { return existing }
         let stage = stage
-        let task = Task { () -> ScanProcessor.StagedImport? in
-            do {
-                return try await stage(index)
-            } catch {
-                failedIndices.insert(index)
-                return nil
+        return stagingTasks.task(at: index) {
+            Task { () -> ScanProcessor.StagedImport? in
+                do {
+                    return try await stage(index)
+                } catch {
+                    failedIndices.insert(index)
+                    return nil
+                }
             }
         }
-        stagingTasks[index] = task
-        return task
     }
 
     private func prefetch(_ index: Int) {
@@ -349,7 +365,7 @@ struct StagedPageReview: View {
                     continue
                 }
                 // A prefetched page is finished from its staged files, never staged again.
-                if let task = stagingTasks.removeValue(forKey: next) {
+                if let task = stagingTasks.take(at: next) {
                     let staged = await task.value
                     if isFinished {
                         if let staged { await processor.discardStagedImport(pageID: staged.id) }
@@ -389,9 +405,8 @@ struct StagedPageReview: View {
         let processor = services.processor
         let imageStore = services.store.imageStore
         let currentID = current?.id
-        let pending = Array(stagingTasks.values)
+        let pending = stagingTasks.takeAll()
         let finishing = finishTasks
-        stagingTasks = [:]
         finishTasks = []
         // Queued corrections that haven't started yet skip their work and discard their files.
         for task in finishing { task.cancel() }
@@ -407,7 +422,7 @@ struct StagedPageReview: View {
         }
     }
 
-    /// Waits for the corrected pages, inserts them, starts OCR and reports the result.
+    /// Waits for the corrected pages, inserts them and reports the result.
     private func complete() {
         guard !isFinished else { return }
         // Nothing to confirm any more: the import is being saved.
@@ -434,12 +449,7 @@ struct StagedPageReview: View {
             }
             var document: ScanDocument?
             if !prepared.isEmpty {
-                let result = assembler.append(prepared, to: target, title: title)
-                document = result.document
-                let pages = result.pages
-                // Unstructured, utility priority: OCR keeps running after this view is dismissed
-                // without competing with the UI.
-                Task(priority: .utility) { @MainActor in await assembler.recognizePendingText(forPageIDs: pages.map(\.id)) }
+                document = assembler.append(prepared, to: target, title: title).document
             }
             isFinished = true
             onComplete(document, failedIndices.sorted())

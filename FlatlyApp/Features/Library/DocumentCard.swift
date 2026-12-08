@@ -1,184 +1,172 @@
 import SwiftUI
 import FlatlyCore
 
-/// A document tile in the library grid: first-page thumbnail, title, date and page count, and
-/// optionally the folder it is in (the Recent strip). Search results are list rows instead
-/// (`SearchResultRow`).
-/// Tapping it pushes the document (`NavigationLink(value: document.id)`); in the library's Select
-/// mode (`selectionState` non-nil) it is a toggle with a numbered mark (selection order) instead.
+/// A library row always opens the document workspace. The separate resume card opens its first page.
 struct DocumentCard: View {
     let document: ScanDocument
-    /// The date to show (modified or created, depending on the library sort).
     let date: Date
-    /// Shown under the date (the Recent strip shows where a filed document lives). nil = no folder line.
-    var folderName: String? = nil
-    /// Accessibility identifier; the Recent strip uses its own so UI tests that look for
-    /// `library.documentCard` keep matching the grid.
-    var accessibilityID: String = "library.documentCard"
-    /// Title lines added on top of the size-based limit. The narrow Recent cards pass 1, so typical
-    /// titles ("Invoice INV-2026-0412 – Lumen Print") show in full instead of being cut after two
-    /// lines.
-    var extraTitleLines: Int = 0
-    /// nil = not selecting; otherwise whether this card is selected.
-    var selectionState: Bool? = nil
-    /// 1-based position in selection order (the order Merge and Share follow); set only while the
-    /// card is selected. The mark shows the number (a checkmark beyond 50).
-    var selectionNumber: Int? = nil
+    var folderName: String?
+    var selectionState: Bool?
+    var selectionNumber: Int?
     var onToggleSelection: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-
-    /// 2 title lines, 3 from xxxLarge and 4 at accessibility sizes (so the timestamp in default
-    /// titles, "Scan 2026-11-12 10.30", stays visible), plus `extraTitleLines`. No reserved space:
-    /// a one-line title is followed directly by the date (the grid aligns cards to the top).
-    private var titleLineLimit: Int {
-        let base: Int
-        if dynamicTypeSize.isAccessibilitySize {
-            base = 4
-        } else {
-            base = dynamicTypeSize >= .xxxLarge ? 3 : 2
-        }
-        return base + extraTitleLines
-    }
-
     var body: some View {
-        let pageCount = document.pages.count
-        let relativeDate = date.formatted(.relative(presentation: .named))
         Group {
             if let selected = selectionState {
-                Button(action: onToggleSelection) {
-                    card(pageCount: pageCount, relativeDate: relativeDate)
-                }
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                Button(action: onToggleSelection) { row }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
             } else {
-                NavigationLink(value: document.id) {
-                    card(pageCount: pageCount, relativeDate: relativeDate)
-                }
+                NavigationLink(value: document.id) { row }
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(document.title))
-        .accessibilityValue(accessibilityValue(relativeDate: relativeDate, pageCount: pageCount))
-        .accessibilityIdentifier(accessibilityID)
+        .accessibilityLabel(Text(verbatim: document.title))
+        .accessibilityValue(accessibilityValue)
+        .accessibilityIdentifier("library.documentCard")
     }
 
-    private func card(pageCount: Int, relativeDate: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            thumbnail(pageCount: pageCount)
-            Text(document.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(titleLineLimit)
-                .multilineTextAlignment(.leading)
-            Text(relativeDate)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                // Polish relative dates ("w zeszłym tygodniu") get long at accessibility sizes.
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-            if let folderName {
-                Label {
-                    Text(verbatim: folderName)
-                } icon: {
-                    Image(systemName: "folder")
+    private var row: some View {
+        HStack(alignment: .center, spacing: 13) {
+            LibraryThumbnail(document: document)
+                .padding(6)
+                .frame(width: 47, height: 54)
+                .background(Color.accentColor.opacity(0.075), in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: document.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                Text(verbatim: LibraryDocumentCaption(date: date, pages: document.pages.count).text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let folderName {
+                    Label { Text(verbatim: folderName) } icon: { Image(systemName: "folder") }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let selected = selectionState {
+                Image(systemName: selected ? Self.selectedSymbol(selectionNumber) : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
     }
 
-    /// Date and page count, then the folder (Recent cards) or the selection position (selected
-    /// cards). Both can't apply at once: Recent is hidden while selecting.
-    private func accessibilityValue(relativeDate: String, pageCount: Int) -> Text {
-        var suffixes: [String] = []
-        if let folderName {
-            suffixes.append(String(localized: "in folder \(folderName)", comment: "Accessibility value suffix of a Recent card: the folder the document is in"))
-        }
-        if let selectionNumber {
-            suffixes.append(String(localized: "number \(selectionNumber) in the selection", comment: "Accessibility value suffix of a selected library document: its position in the selection order, which Merge and Share follow"))
-        }
-        guard !suffixes.isEmpty else {
-            return Text("\(relativeDate), \(pageCount) pages", comment: "Accessibility value of a document card: relative date, page count")
-        }
-        let base = String(localized: "\(relativeDate), \(pageCount) pages", comment: "Accessibility value of a document card: relative date, page count")
-        return Text(verbatim: ([base] + suffixes).joined(separator: ", "))
+    private var accessibilityValue: Text {
+        let relativeDate = date.formatted(.relative(presentation: .named))
+        var parts = [String(localized: "\(relativeDate), \(document.pages.count) pages")]
+        if let folderName { parts.append(String(localized: "in folder \(folderName)")) }
+        if let selectionNumber { parts.append(String(localized: "number \(selectionNumber) in the selection")) }
+        return Text(verbatim: parts.joined(separator: ", "))
     }
 
-    private func thumbnail(pageCount: Int) -> some View {
-        Color.clear
-            .aspectRatio(3.0 / 4.0, contentMode: .fit)
-            .overlay {
-                if let firstPage = document.orderedPages.first {
-                    PageImageView(page: firstPage)
-                        .padding(4)
-                } else {
-                    Image(systemName: "doc")
-                        .font(.largeTitle)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .background(Color(uiColor: .secondarySystemBackground))
-            .clipShape(shape)
-            .overlay {
-                if selectionState == true {
-                    shape.strokeBorder(.tint, lineWidth: 3)
-                } else {
-                    shape.strokeBorder(.separator, lineWidth: 1)
-                }
-            }
-            .shadow(color: .black.opacity(0.1), radius: 5, x: 0, y: 2)
-            .overlay(alignment: .bottomTrailing) {
-                if pageCount > 1 {
-                    pageBadge(pageCount)
-                        .padding(6)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if let selected = selectionState {
-                    selectionMark(selected)
-                        .padding(6)
-                }
-            }
-    }
-
-    @ViewBuilder
-    private func selectionMark(_ selected: Bool) -> some View {
-        Group {
-            if selected {
-                Image(systemName: Self.selectedSymbol(selectionNumber))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(Color.onAccent, .tint)
-            } else {
-                Image(systemName: "circle")
-                    .foregroundStyle(.secondary)
-                    .background(.regularMaterial, in: Circle())
-            }
-        }
-        .font(.title2)
-        .accessibilityHidden(true)
-    }
-
-    /// The mark of a selected card or search row: its position in selection order as a filled
-    /// numbered circle (SF Symbols has 1–50), or a checkmark without a number or beyond 50.
     static func selectedSymbol(_ number: Int?) -> String {
         if let number, (1...50).contains(number) { return "\(number).circle.fill" }
         return "checkmark.circle.fill"
     }
+}
 
-    private func pageBadge(_ count: Int) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: "doc.on.doc")
-            Text(count, format: .number)
+struct LibraryResumeCard: View {
+    let document: ScanDocument
+    let open: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label {
+                        if document.pages.isEmpty { Text("Document Details") } else { Text("Continue Editing") }
+                    } icon: {
+                        Image(systemName: document.pages.isEmpty ? "doc" : "clock.arrow.circlepath")
+                    }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    Text(verbatim: document.title)
+                        .font(.title2.bold())
+                        .foregroundStyle(.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    Text(verbatim: LibraryDocumentCaption(date: document.modifiedAt, pages: document.pages.count).text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !dynamicTypeSize.isAccessibilitySize {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                            .rotationEffect(.degrees(-9))
+                            .offset(x: -4, y: 2)
+                        LibraryThumbnail(document: document)
+                            .padding(4)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 3))
+                            .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
+                            .rotationEffect(.degrees(5))
+                    }
+                    .frame(width: 66, height: 88)
+                    .padding(.horizontal, 5)
+                    .accessibilityHidden(true)
+                }
+                Image(systemName: "arrow.up.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+            .padding(19)
+            .frame(maxWidth: .infinity, minHeight: 135, alignment: .leading)
+            .background(Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.09),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(.regularMaterial, in: Capsule())
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: document.title))
+        .accessibilityValue(Text(verbatim: LibraryDocumentCaption(date: document.modifiedAt, pages: document.pages.count).text))
+        .accessibilityHint(document.pages.isEmpty ? Text("Opens the document details") : Text("Continues editing the first page"))
+        .accessibilityIdentifier("library.recentCard")
+    }
+}
+
+private struct LibraryThumbnail: View {
+    let document: ScanDocument
+
+    var body: some View {
+        if let page = document.pages.min(by: { $0.index < $1.index }) {
+            PageImageView(page: page)
+        } else {
+            Image(systemName: "doc.text")
+                .font(.title2)
+                .foregroundStyle(.tint)
+        }
+    }
+}
+
+private struct LibraryDocumentCaption {
+    let date: Date
+    let pages: Int
+
+    var text: String {
+        let dateText = date.formatted(.relative(presentation: .named))
+        let pageCount = String(localized: "\(pages) pages")
+        return "\(dateText) · \(pageCount)"
     }
 }

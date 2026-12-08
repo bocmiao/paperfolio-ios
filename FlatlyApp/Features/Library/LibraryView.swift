@@ -1,34 +1,38 @@
 import SwiftUI
 import FlatlyCore
 
-/// The document library: the root view (`folder == nil`: a "Recent" strip across all folders once
-/// something is filed, then folders + unfiled documents) or the contents of one folder. Searching
-/// looks through the titles and OCR text of all documents. The empty states offer the imports
-/// (the root one also states the privacy promise).
-///
-/// Deleting a document (context menu or Select mode) moves it to Recently Deleted, where it can be
-/// restored for 30 days; while anything is there, the root's Folders section ends with a Recently
-/// Deleted row (`RecentlyDeletedFolderRow`).
-///
-/// Select mode (toolbar "Select") turns the cards into toggles and shows a labelled bottom bar
-/// (icon over caption): Share (one PDF share sheet with every selected document), Move (to a
-/// folder), Merge (from two documents: pages appended to the first selected document, in selection
-/// order) and Delete in red at the far end. Selected cards are numbered in selection order; Merge
-/// appends in that order. Recent and Folders hide while selecting.
+/// The library lists active documents. Its resume card opens the first page of the most recently
+/// modified document, while regular rows open the document workspace. Search covers all folders.
+private struct LibraryEditorRoute: Hashable {
+    let documentID: UUID
+    let pageID: UUID
+}
+
 struct LibraryView: View {
     let folder: Folder?
 
     @Environment(DocumentStore.self) private var store
     @Environment(AppRouter.self) private var router
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var recentCardWidth: CGFloat = 120
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private static let matcher = SearchMatcher()
     @Environment(QuickActionInbox.self) private var quickActions
     @Environment(AppLockManager.self) private var lock
     @AppStorage("librarySort") private var sort: SortOption = .dateModifiedDescending
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var libraryVisible = false
+    @State private var editorRoute: LibraryEditorRoute?
+    @State private var unfiledOnly = false
+    @State private var favoriteOnly = false
+    @State private var tagFilter = ""
+    @State private var recentDays = 0
+
+    private var isFiltering: Bool { favoriteOnly || !tagFilter.isEmpty || recentDays > 0 }
+    private func clearFilters() { unfiledOnly = false; favoriteOnly = false; tagFilter = ""; recentDays = 0 }
     @State private var showArchive = false
     @State private var showPDFDesk = false
+    @State private var showQRCodeMaker = false
     @State private var query = ""
     /// The search field is active (focused or showing a query). Observed, never set from code.
     @State private var isSearchPresented = false
@@ -55,11 +59,15 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        // Ranked once per pass: both the grid and the selection clean-up need it.
+        // Search ranking and selection use the same visible set.
         let documents = visibleDocuments
         withDialogs(base(documents))
             .onChange(of: quickActions.pending, initial: true) { _, _ in handleQuickAction() }
             .onChange(of: lock.isLocked) { _, _ in handleQuickAction() }
+            .onChange(of: scenePhase) { _, _ in handleQuickAction() }
+            .onAppear { libraryVisible = true; handleQuickAction() }
+            .onDisappear { libraryVisible = false }
+            .onChange(of: readyForShortcut) { _, ready in if ready { handleQuickAction() } }
             .onChange(of: documents.map(\.id)) { _, ids in
                 // A search never leaves hidden documents selected.
                 selection.retain(only: Set(ids))
@@ -69,19 +77,29 @@ struct LibraryView: View {
 
     private func base(_ documents: [ScanDocument]) -> some View {
         content(documents)
-            .navigationTitle(isSelecting ? selectionTitle : Text(verbatim: folder?.name ?? "纸序扫描"))
-            .searchable(text: $query, isPresented: $isSearchPresented, prompt: Text("Search titles and text"))
+            .background(Color.scanCanvas)
+            .navigationTitle(isSelecting ? selectionTitle : (folder.map { Text(verbatim: $0.name) } ?? Text("My Documents")))
+            .navigationBarTitleDisplayMode(isSelecting ? .inline : .large)
+            .searchable(text: $query, isPresented: $isSearchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search documents"))
             .task(id: isSearchPresented) {
                 // Normalise the library's text in the background as soon as the field opens, so the
                 // first keystroke doesn't do it on the main thread.
                 if isSearchPresented { await store.warmSearch() }
             }
-            .toolbar { toolbarContent(hasDocuments: !documents.isEmpty) }
-            // Scanning is irrelevant while searching, and the pill would cover results.
-            .safeAreaInset(edge: .bottom) {
-                if !(isSearching || isSearchPresented || isSelecting) && (folder != nil || !documents.isEmpty || showsFolders) { scanButton }
+            .toolbar { toolbarContent }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !(isSearching || isSearchPresented || isSelecting) { captureBar }
+            }
+            .navigationDestination(item: $editorRoute) { route in
+                if let document = store.document(id: route.documentID) {
+                    PageEditorView(document: document, pageID: route.pageID, startsWithAdjustments: true)
+                } else {
+                    ContentUnavailableView("Document Removed", systemImage: "doc")
+                }
             }
             .sheet(isPresented: $showArchive) { NavigationStack { LibraryArchiveView() } }
+            .sheet(isPresented: $showQRCodeMaker) { NavigationStack { QRCodeMakerWorkspace() } }
             .sheet(isPresented: $showPDFDesk) { NavigationStack { PDFDeskView() } }
             .quickPDFShare(documentID: $sharePDFDocumentID)
             .quickPDFShare(documentIDs: $shareDocumentIDs)
@@ -113,7 +131,7 @@ struct LibraryView: View {
                     Haptics.warning()
                     store.moveToRecentlyDeleted([document])
                     // No exported copy of a deleted document may outlive it in the temporary folder.
-                    ExportService.discardTemporaryFiles()
+                    ExportService.discardTemporaryFiles(for: [document.id])
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
@@ -139,55 +157,66 @@ struct LibraryView: View {
 
     private var visibleDocuments: [ScanDocument] {
         // An active search looks through every document, regardless of the current folder.
-        store.documents(in: folder, includeAll: isSearching, query: trimmedQuery, sort: sort)
+        let matches = store.documents(in: folder, includeAll: isSearching || (folder == nil && !unfiledOnly), query: trimmedQuery, sort: sort)
+        guard isFiltering else { return matches }
+        let start = recentDays > 0 ? Calendar.current.date(byAdding: .day, value: 1 - recentDays, to: Calendar.current.startOfDay(for: .now)) : nil
+        return matches.filter { doc in
+            (!favoriteOnly || doc.isFavorite) && (tagFilter.isEmpty || doc.tags.contains { DocumentTags.key($0) == tagFilter })
+                && (start.map { doc.modifiedAt >= $0 } ?? true)
+        }
     }
 
     /// Shown while there are folders or deleted documents (the section's last row opens Recently
-    /// Deleted). Hidden while selecting too: folders can't be selected, and the grid should head
-    /// the screen.
+    /// Deleted). The search results and multiple-selection list contain documents only.
     private var showsFolders: Bool {
         folder == nil && !isSearching && !isSelecting && (!store.folders.isEmpty || !store.recentlyDeleted.isEmpty)
     }
 
-    private static let recentLimit = 6
-
-    /// Only once something is filed: otherwise the root grid already lists every document.
-    private var showsRecent: Bool {
-        folder == nil && !isSearching && !isSelecting && store.documents.contains { $0.folder != nil }
-    }
-
-    /// The most recently modified documents across all folders (always by modification date,
-    /// whatever the sort picker says).
-    private var recentDocuments: [ScanDocument] {
-        Array(store.documents.sorted { $0.modifiedAt > $1.modifiedAt }.prefix(Self.recentLimit))
-    }
+    private var isHome: Bool { folder == nil && !isSelecting && !isSearchPresented && !isSearching }
 
     @ViewBuilder
     private func content(_ documents: [ScanDocument]) -> some View {
-        if isSearching && documents.isEmpty {
+        if isFiltering && documents.isEmpty {
+            ContentUnavailableView {
+                Label("没有符合条件的文稿", systemImage: "line.3.horizontal.decrease.circle")
+            } description: { Text(filterSummary) } actions: {
+                Button("清除筛选条件") { clearFilters() }
+            }
+        } else if isSearching && documents.isEmpty {
             ContentUnavailableView.search(text: trimmedQuery)
-        } else if documents.isEmpty && !showsFolders {
+        } else if folder != nil && documents.isEmpty {
             emptyState
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 20) {
+                    if isFiltering {
+                        Button { clearFilters() } label: {
+                            Label("清除筛选 · " + filterSummary, systemImage: "xmark.circle")
+                        }.buttonStyle(.bordered)
+                    }
                     if isSearching {
-                        sectionHeader(Text("\(documents.count) results across all folders", comment: "Library search header: number of matching documents; search always covers every folder"))
-                            .accessibilityIdentifier("library.searchScopeCaption")
+                        HStack(spacing: 8) {
+                            sectionHeader(Text("\(documents.count) results across all folders", comment: "Library search header: number of matching documents; search always covers every folder"))
+                                .accessibilityIdentifier("library.searchScopeCaption")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if !isSelecting { selectButton(enabled: true) }
+                        }
                     }
-                    if showsRecent {
-                        recentSection
+                    if isHome, !isFiltering, !unfiledOnly, let document = store.documents.first {
+                        resumeSection(document)
                     }
-                    if showsFolders {
-                        foldersSection
-                    }
-                    if !documents.isEmpty {
+                    if !documents.isEmpty || (isHome && unfiledOnly && !store.documents.isEmpty) {
                         documentsSection(documents)
+                    } else if folder == nil && !isSearching && store.documents.isEmpty {
+                        emptyState
                     }
+                    if showsFolders { foldersSection }
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .padding(.bottom, 16)
+                .padding(.bottom, 20)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -196,7 +225,7 @@ struct LibraryView: View {
     private var emptyState: some View {
         Group {
             if folder == nil {
-                LibraryStartPanel(scan: { captureFlow = .camera }, photos: { captureFlow = .photos },
+                LibraryStartPanel(photos: { captureFlow = .photos },
                     files: { captureFlow = .files }, bindPDF: { showPDFDesk = true }, backup: { showArchive = true })
             } else {
                 ContentUnavailableView {
@@ -205,7 +234,7 @@ struct LibraryView: View {
                     Text("Scan or import a document here, or move one in from the library.")
                 } actions: {
                     // `finishCapture` files the import into this folder.
-                    emptyStateActions(showsPrivacyNote: false)
+                    emptyFolderActions
                 }
             }
         }
@@ -213,9 +242,8 @@ struct LibraryView: View {
         .accessibilityIdentifier("library.emptyState")
     }
 
-    /// Import buttons under the empty state; the floating Scan pill stays the primary action.
-    @ViewBuilder
-    private func emptyStateActions(showsPrivacyNote: Bool) -> some View {
+    /// These also import directly into the current folder.
+    private var emptyFolderActions: some View {
         VStack(spacing: 12) {
             Button {
                 captureFlow = .photos
@@ -229,44 +257,25 @@ struct LibraryView: View {
                 Label("Import from Files", systemImage: "doc.badge.plus")
             }
             .accessibilityIdentifier("library.empty.importFiles")
-            if showsPrivacyNote {
-                Label("Scans are processed and stored on your device. No account, no ads, no tracking.", systemImage: "lock.shield")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("library.empty.privacyNote")
-            }
         }
         .buttonStyle(.bordered)
     }
 
-    /// Horizontal strip of the most recently modified documents across all folders, with the
-    /// folder each one is in. Cards scroll to the screen edge (shadows aren't clipped). Each card is
-    /// laid out at its own height (fixedSize) so the extra folder line never shrinks a thumbnail;
-    /// a plain HStack, as there are at most `recentLimit` cards. Recent titles get one more line
-    /// than grid titles because the cards are narrower.
-    private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(Text("Recent"))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(recentDocuments, id: \.id) { document in
-                        DocumentCard(
-                            document: document,
-                            date: document.modifiedAt,
-                            folderName: document.folder?.name,
-                            accessibilityID: "library.recentCard",
-                            extraTitleLines: 1
-                        )
-                        .frame(width: recentCardWidth)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contextMenu { documentMenu(for: document) }
-                    }
+    private func resumeSection(_ document: ScanDocument) -> some View {
+        VStack {
+            LibraryResumeCard(document: document) {
+                if let firstPage = document.pages.min(by: { $0.index < $1.index }) {
+                    editorRoute = LibraryEditorRoute(documentID: document.id, pageID: firstPage.id)
+                } else {
+                    router.openDocument(id: document.id)
                 }
-                .padding(.vertical, 4)
             }
-            .scrollClipDisabled()
+            .contextMenu {
+                Button { router.openDocument(id: document.id) } label: {
+                    Label("Document Details", systemImage: "doc.text")
+                }
+                documentMenu(for: document)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.recentSection")
@@ -290,36 +299,72 @@ struct LibraryView: View {
                     RecentlyDeletedFolderRow()
                 }
             }
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
-    /// The grid of document cards, or while searching a list of result rows.
     private func documentsSection(_ documents: [ScanDocument]) -> some View {
-        let searchQuery = isSearching ? Self.matcher.prepare(query: trimmedQuery) : nil
-        return VStack(alignment: .leading, spacing: 8) {
-            if showsFolders {
-                sectionHeader(Text("Documents"))
+        let prepared = isSearching ? Self.matcher.prepare(query: trimmedQuery) : nil
+        return VStack(alignment: .leading, spacing: 6) {
+            if !isSelecting && !isSearching {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    sectionHeader(listTitle).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 4) {
+                        sortMenu
+                        selectButton(enabled: !documents.isEmpty)
+                    }
+                }
             }
-            if let searchQuery {
-                searchResults(documents, query: searchQuery)
+            if let prepared {
+                searchResults(documents, query: prepared)
+            } else if documents.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No Unfiled Documents").font(.headline)
+                    Button("Show All Documents") { unfiledOnly = false }
+                        .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumCardWidth), spacing: 16, alignment: .top)], spacing: 20) {
+                LazyVStack(spacing: 0) {
                     ForEach(documents, id: \.id) { document in
                         DocumentCard(
                             document: document,
                             date: sort == .dateCreatedDescending ? document.createdAt : document.modifiedAt,
+                            folderName: folder == nil ? document.folder?.name : nil,
                             selectionState: isSelecting ? selection.contains(document.id) : nil,
                             selectionNumber: isSelecting ? selection.position(of: document.id) : nil,
                             onToggleSelection: { selection.toggle(document.id) }
                         )
-                        .contextMenu {
-                            if !isSelecting { documentMenu(for: document) }
+                        .overlay(alignment: .top) {
+                            if document.id != documents.first?.id {
+                                Divider().padding(.leading, 73)
+                            }
                         }
+                        .contextMenu { if !isSelecting { documentMenu(for: document) } }
                     }
                 }
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             }
         }
+    }
+
+    private var filterSummary: String {
+        var parts: [String] = []
+        if favoriteOnly { parts.append("已收藏") }
+        if !tagFilter.isEmpty { parts.append(store.libraryTags.first { DocumentTags.key($0) == tagFilter } ?? tagFilter) }
+        if recentDays > 0 { parts.append(recentDays == 1 ? "今天" : "近 \(recentDays) 天") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var listTitle: Text {
+        if folder != nil { return Text("Documents") }
+        if unfiledOnly { return Text("Unfiled Documents") }
+        return sort == .dateModifiedDescending ? Text("Recent Documents") : Text("All Documents")
     }
 
     /// Search results as list rows showing where the query was found. The snippet is computed only
@@ -344,18 +389,12 @@ struct LibraryView: View {
                 }
             }
         }
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    /// Titles need the width at accessibility sizes: one column on every iPhone in portrait (like
-    /// the page grid), two or more on iPad and in landscape. Unchanged up to xxxLarge.
-    private var minimumCardWidth: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? 300 : 150
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func sectionHeader(_ title: Text) -> some View {
         title
-            .font(.headline)
+            .font(.title3.bold())
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -402,14 +441,12 @@ struct LibraryView: View {
         }
     }
 
-    /// `hasDocuments`: anything is listed (Select and Sort are disabled on an empty library, an
-    /// empty folder or a search without results).
     @ToolbarContentBuilder
-    private func toolbarContent(hasDocuments: Bool) -> some ToolbarContent {
+    private var toolbarContent: some ToolbarContent {
         if isSelecting {
             selectionToolbar
         } else {
-            browsingToolbar(hasDocuments: hasDocuments)
+            browsingToolbar
         }
     }
 
@@ -517,103 +554,164 @@ struct LibraryView: View {
     }
 
     @ToolbarContentBuilder
-    private func browsingToolbar(hasDocuments: Bool) -> some ToolbarContent {
+    private var browsingToolbar: some ToolbarContent {
         if folder == nil {
-            ToolbarItemGroup(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
-                    Button { showPDFDesk = true } label: { Label("PDF 原件装订", systemImage: "doc.on.doc") }
-                    Button { showArchive = true } label: { Label("备份与恢复", systemImage: "externaldrive") }
-                } label: { Label("资料工具", systemImage: "tray.full") }
-                .accessibilityIdentifier("library.tools")
-
-                Button {
-                    sheet = .settings
+                    if !store.folders.isEmpty || !store.recentlyDeleted.isEmpty {
+                        Menu {
+                            ForEach(store.folders, id: \.id) { folder in
+                                Button { router.openFolder(id: folder.id) } label: {
+                                    Label { Text(verbatim: folder.name) } icon: { Image(systemName: "folder") }
+                                }
+                                .accessibilityIdentifier("library.tools.folder.\(folder.id.uuidString)")
+                            }
+                            if !store.recentlyDeleted.isEmpty {
+                                Button { router.path.append(RecentlyDeletedRoute()) } label: {
+                                    Label("Recently Deleted", systemImage: "trash")
+                                }
+                                .accessibilityIdentifier("library.tools.recentlyDeleted")
+                            }
+                        } label: { Label("Folders", systemImage: "folder") }
+                        .accessibilityIdentifier("library.tools.folders")
+                    }
+                    Button { showQRCodeMaker = true } label: { Label("制作二维码", systemImage: "qrcode") }
+                    Button { showPDFDesk = true } label: { Label("Assemble Original PDFs", systemImage: "doc.on.doc") }
+                    Button { showArchive = true } label: { Label("Backup and Restore", systemImage: "externaldrive") }
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
+                    HStack(spacing: 7) {
+                        Image(systemName: "text.viewfinder")
+                            .font(.body.weight(.semibold))
+                            .onAccentForeground()
+                            .frame(width: 29, height: 29)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8))
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Text("Paperfolio").font(.subheadline.bold()).foregroundStyle(.primary)
+                            Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                .accessibilityIdentifier("settings.button")
+                .accessibilityLabel(Text("Paperfolio Document Tools"))
+                .accessibilityIdentifier("library.tools")
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button("Select") {
-                withAnimation { isSelecting = true }
-            }
-            .disabled(!hasDocuments)
-            .accessibilityIdentifier("library.selectButton")
-
             Menu {
-                Picker(selection: $sort) {
-                    Text("Last modified").tag(SortOption.dateModifiedDescending)
-                    Text("Date created").tag(SortOption.dateCreatedDescending)
-                    Text("Title").tag(SortOption.titleAscending)
-                } label: {
-                    Text("Sort by")
-                }
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
-            }
-            .disabled(!hasDocuments)
-            .accessibilityIdentifier("library.sortMenu")
-
-            Menu {
-                Button {
-                    captureFlow = .camera
-                } label: {
-                    Label("Scan with Camera", systemImage: "camera.viewfinder")
-                }
-                .accessibilityIdentifier("library.add.scan")
-                Button {
-                    captureFlow = .photos
-                } label: {
-                    Label("Import from Photos", systemImage: "photo.on.rectangle")
-                }
-                .accessibilityIdentifier("library.add.photos")
-                Button {
-                    captureFlow = .files
-                } label: {
-                    Label("Import from Files", systemImage: "doc.badge.plus")
-                }
-                .accessibilityIdentifier("library.add.files")
+                Button { captureFlow = .camera } label: { Label("Scan with Camera", systemImage: "camera.viewfinder") }
+                    .accessibilityIdentifier("library.add.scan")
+                Button { captureFlow = .photos } label: { Label("Import from Photos", systemImage: "photo.on.rectangle") }
+                    .accessibilityIdentifier("library.add.photos")
+                Button { captureFlow = .files } label: { Label("Import from Files", systemImage: "doc.badge.plus") }
+                    .accessibilityIdentifier("library.add.files")
                 if folder == nil {
                     Divider()
-                    Button {
-                        showPrompt(.newFolder)
-                    } label: {
-                        Label("New Folder", systemImage: "folder.badge.plus")
-                    }
-                    .accessibilityIdentifier("library.add.newFolder")
+                    Button { showPrompt(.newFolder) } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+                        .accessibilityIdentifier("library.add.newFolder")
                 }
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
+            } label: { Label("Add", systemImage: "plus.circle") }
             .accessibilityIdentifier("library.addMenu")
+            if folder == nil {
+                Button { sheet = .settings } label: { Label("Settings", systemImage: "slider.horizontal.3") }
+                    .accessibilityIdentifier("settings.button")
+            }
         }
     }
 
-    private var scanButton: some View {
-        Button {
-            captureFlow = .camera
+    private func selectButton(enabled: Bool) -> some View {
+        Button { withAnimation { isSelecting = true } } label: {
+            Label("Select", systemImage: "checklist")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .disabled(!enabled)
+        .accessibilityIdentifier("library.selectButton")
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: $sort) {
+                Text("Last modified").tag(SortOption.dateModifiedDescending)
+                Text("Date created").tag(SortOption.dateCreatedDescending)
+                Text("Title").tag(SortOption.titleAscending)
+            }
+            Toggle("仅看收藏", isOn: $favoriteOnly)
+            Picker("最近修改", selection: $recentDays) {
+                Text("所有日期").tag(0)
+                Text("今天").tag(1)
+                Text("近 7 天").tag(7)
+                Text("近 30 天").tag(30)
+            }
+            if !store.libraryTags.isEmpty || !tagFilter.isEmpty {
+                Picker("标签", selection: $tagFilter) {
+                    Text("全部标签").tag("")
+                    ForEach(store.libraryTags, id: \.self) { tag in Text(tag).tag(DocumentTags.key(tag)) }
+                }
+            }
+            if folder == nil {
+                Picker("Show Documents", selection: $unfiledOnly) {
+                    Text("All Documents").tag(false)
+                    Text("Unfiled Documents").tag(true)
+                }
+            }
         } label: {
-            Label(scanButtonTitle, systemImage: "camera.viewfinder")
-                .font(.headline)
-                .onAccentForeground()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text(sortDescription)
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-        .padding(.bottom, 8)
-        .accessibilityLabel(Text(scanButtonTitle))
-        .accessibilityHint(Text("Opens the camera to scan a document"))
-        .accessibilityIdentifier("library.scanButton")
+        .accessibilityLabel(Text("Sort and Filter"))
+        .accessibilityValue(Text(sortDescription))
+        .accessibilityIdentifier("library.sortMenu")
     }
 
-    /// Own key: the bare "Scan" key is the default document-title prefix (a noun), which
-    /// translates differently from this verb (e.g. Polish "Skan" vs "Skanuj").
-    private var scanButtonTitle: String {
-        String(localized: "library.scanButton", defaultValue: "Scan", comment: "Primary button that opens the document camera")
+    private var sortDescription: LocalizedStringKey {
+        switch sort {
+        case .dateModifiedDescending: "Recently Updated"
+        case .dateCreatedDescending: "Date created"
+        case .titleAscending: "Title"
+        }
+    }
+
+    private var captureBar: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize && verticalSizeClass != .compact
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            Button { captureFlow = .camera } label: {
+                Label("Scan a Document", systemImage: "viewfinder")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 47)
+                    .onAccentForeground()
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 15))
+                    .contentShape(Rectangle())
+            }
+            .accessibilityHint(Text("Opens the camera to scan a document"))
+            .accessibilityIdentifier("library.scanButton")
+            Menu {
+                Button { captureFlow = .photos } label: { Label("Import from Photos", systemImage: "photo.on.rectangle") }
+                    .accessibilityIdentifier("library.import.photos")
+                Button { captureFlow = .files } label: { Label("Import from Files", systemImage: "doc.badge.plus") }
+                    .accessibilityIdentifier("library.import.files")
+            } label: {
+                Label("Import", systemImage: "square.and.arrow.down")
+                    .font(.headline)
+                    .padding(.horizontal, 13)
+                    .frame(minWidth: 88, maxWidth: stacked ? .infinity : nil, minHeight: 47)
+                    .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 15))
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("library.importMenu")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tint)
+        .frame(maxWidth: 724)
+        .padding(.horizontal, 18)
+        .padding(.vertical, verticalSizeClass == .compact ? 4 : 8)
+        .frame(maxWidth: .infinity)
+        .background(Color.scanCanvas)
+        .overlay(alignment: .top) { Divider() }
     }
 
     // MARK: Capture
@@ -651,22 +749,32 @@ struct LibraryView: View {
     /// Runs a pending Home Screen quick action. Only the root library consumes it, and only while
     /// the app is unlocked: the action stays queued behind the lock screen and runs right after a
     /// successful unlock, so the camera never opens behind the lock.
+    private var freeOfPresentations: Bool {
+        captureFlow == nil && sheet == nil && textPrompt == nil && !showArchive && !showPDFDesk && !showQRCodeMaker
+            && documentPendingDeletion == nil && folderPendingDeletion == nil && !isConfirmingMerge && !isConfirmingBulkDelete
+            && sharePDFDocumentID == nil && shareDocumentIDs.isEmpty && pendingDocumentID == nil
+    }
+
+    private var readyForShortcut: Bool {
+        folder == nil && libraryVisible && router.path.isEmpty && editorRoute == nil && !isSelecting
+            && scenePhase == .active && !lock.isLocked && freeOfPresentations
+    }
+
     private func handleQuickAction() {
-        guard folder == nil, !lock.isLocked, let action = quickActions.pending else { return }
-        quickActions.pending = nil
-        switch action {
-        case .scan:
+        guard folder == nil, scenePhase == .active, !lock.isLocked, freeOfPresentations,
+              let action = quickActions.pending else { return }
+        if action == .shortcutScan {
+            guard readyForShortcut else { return }
+        } else {
             if isSelecting { endSelection() }
-            // Something is already presented here: leave it alone.
-            guard captureFlow == nil, sheet == nil, textPrompt == nil,
-                  documentPendingDeletion == nil, folderPendingDeletion == nil else { return }
             if !router.path.isEmpty {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { router.popToRoot() }
             }
-            captureFlow = .camera
         }
+        quickActions.pending = nil
+        captureFlow = .camera
     }
 
     // MARK: Selection
@@ -693,20 +801,23 @@ struct LibraryView: View {
     private func mergeSelection() {
         let documents = selectedDocuments
         guard documents.count >= 2 else { return }
+        let mergedAway = documents.dropFirst().map(\.id)
         store.merge(Array(documents.dropFirst()), into: documents[0])
         endSelection()
         Haptics.success()
         // Exports of the merged-away documents must not outlive them.
-        ExportService.discardTemporaryFiles()
+        ExportService.discardTemporaryFiles(for: mergedAway)
         router.openDocument(id: documents[0].id)
     }
 
     private func deleteSelection() {
         Haptics.warning()
-        store.moveToRecentlyDeleted(selectedDocuments)
+        let removed = selectedDocuments
+        let ids = removed.map(\.id)
+        store.moveToRecentlyDeleted(removed)
         endSelection()
         // No exported copy of a deleted document may outlive it in the temporary folder.
-        ExportService.discardTemporaryFiles()
+        ExportService.discardTemporaryFiles(for: ids)
     }
 
     // MARK: Prompts

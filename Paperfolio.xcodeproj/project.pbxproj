@@ -118,6 +118,10 @@
 			isa = PBXBuildFile;
 			fileRef = 25DF95798177CC2EF10F0E8F /* QuickActionInbox.swift */;
 		};
+		807501B47A8D086FFA7C8081 /* ScanDocumentIntent.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */;
+		};
 		79A24064B8DFF5C72A746B5E /* RecentlyDeletedRoute.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */;
@@ -374,6 +378,10 @@
 			isa = PBXBuildFile;
 			fileRef = 7DE8647DBFA7081029A88083 /* ExportSheet.swift */;
 		};
+		A6B9493D102772B90827EEEE /* ExportPreviewPanel.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */;
+		};
 		75BF9FA0018153EAB779240E /* ExportedFiles.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 565B4BD2999883B304C6FC36 /* ExportedFiles.swift */;
@@ -458,6 +466,10 @@
 			isa = PBXBuildFile;
 			fileRef = 22DA8F2C296D16F116948A4C /* LibraryView.swift */;
 		};
+		88D2AA82AF375296D3615402 /* DocumentTagEditor.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */;
+		};
 		556047207011CE0EC6F5BC08 /* MoveToFolderSheet.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 4802A1886DA1429E1FCE50FE /* MoveToFolderSheet.swift */;
@@ -509,6 +521,10 @@
 		1D66B04ABDA53FFD52A5B6A3 /* OCRTextView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 9931CEFBBE4870EFBF7BC802 /* OCRTextView.swift */;
+		};
+		D5BF8AF55EB80D3A2DD64698 /* OCRHitsView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 54403499115FE7D62DD9224F /* OCRHitsView.swift */;
 		};
 		E0F06147A27AB5975EAAA93B /* ReadableTextCache.swift */ = {
 			isa = PBXBuildFile;
@@ -618,13 +634,25 @@
 			isa = PBXBuildFile;
 			fileRef = 51FB466D0523A2090FD5A2C1 /* TransferWorkspace.swift */;
 		};
+		AEDD0B11658ABF08F41B97BD /* PaperlessDesk.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */;
+		};
 		CC679B2ABC96E2340A59777B /* PDFDeskView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */;
 		};
+		8B0F48A475F4A5454B087BD0 /* LongImageDesk.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */;
+		};
 		4B06899E5F9BAB01A80337A6 /* ReadingDesk.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */;
+		};
+		D9F996E6A90C58CBB61546A3 /* QRCodeMakerWorkspace.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */;
 		};
 		F31FDF5F849C4354AF6D9C74 /* WorkspaceBar.swift */ = {
 			isa = PBXBuildFile;
@@ -909,6 +937,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = QuickActionInbox.swift;
+			sourceTree = "<group>";
+		};
+		E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ScanDocumentIntent.swift;
 			sourceTree = "<group>";
 		};
 		4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */ = {
@@ -1295,6 +1329,12 @@
 			path = ExportSheet.swift;
 			sourceTree = "<group>";
 		};
+		B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ExportPreviewPanel.swift;
+			sourceTree = "<group>";
+		};
 		565B4BD2999883B304C6FC36 /* ExportedFiles.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1421,6 +1461,12 @@
 			path = LibraryView.swift;
 			sourceTree = "<group>";
 		};
+		BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DocumentTagEditor.swift;
+			sourceTree = "<group>";
+		};
 		4802A1886DA1429E1FCE50FE /* MoveToFolderSheet.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1497,6 +1543,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = OCRTextView.swift;
+			sourceTree = "<group>";
+		};
+		54403499115FE7D62DD9224F /* OCRHitsView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = OCRHitsView.swift;
 			sourceTree = "<group>";
 		};
 		394ED75481C71A6CFC59EB44 /* ReadableTextCache.swift */ = {
@@ -1661,16 +1713,34 @@
 			path = TransferWorkspace.swift;
 			sourceTree = "<group>";
 		};
+		72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PaperlessDesk.swift;
+			sourceTree = "<group>";
+		};
 		D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = PDFDeskView.swift;
 			sourceTree = "<group>";
 		};
+		A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = LongImageDesk.swift;
+			sourceTree = "<group>";
+		};
 		8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = ReadingDesk.swift;
+			sourceTree = "<group>";
+		};
+		689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = QRCodeMakerWorkspace.swift;
 			sourceTree = "<group>";
 		};
 		3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */ = {
@@ -1874,6 +1944,7 @@
 				0FE9680413912D25BC682673 /* OnAccentForeground.swift */,
 				F84EDFEF32B74638894D32F1 /* QuickAction.swift */,
 				25DF95798177CC2EF10F0E8F /* QuickActionInbox.swift */,
+				E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */,
 				4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */,
 				C96EDDCBF98B273718839CD6 /* RootView.swift */,
 				EA48DFB0D9B2B24A0BF6F07A /* SceneDelegate.swift */,
@@ -1980,6 +2051,7 @@
 				FABF8399C583A510E616B939 /* ExportFormat.swift */,
 				92966F416D27F81293E371DD /* ExportService.swift */,
 				7DE8647DBFA7081029A88083 /* ExportSheet.swift */,
+				B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */,
 				565B4BD2999883B304C6FC36 /* ExportedFiles.swift */,
 				03322D22D2188E55F9381D83 /* PDFPasswordView.swift */,
 				A0F5CC81B274F1500EBA0A71 /* PageSizeOption+DisplayName.swift */,
@@ -2015,6 +2087,7 @@
 				8DE41FD4DB9D1A4E275E89D1 /* LibraryStartPanel.swift */,
 				0ED6015219393E2E581BD0EC /* LibraryTextPrompt.swift */,
 				22DA8F2C296D16F116948A4C /* LibraryView.swift */,
+				BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */,
 				4802A1886DA1429E1FCE50FE /* MoveToFolderSheet.swift */,
 				DC87E204178A9F5CC97076F4 /* PageImageView.swift */,
 				A253958A218A271C5B408B46 /* RecentlyDeletedFolderRow.swift */,
@@ -2049,6 +2122,7 @@
 			children = (
 				E20B2E6B3FC1BD7054D9347E /* OCRLineReview.swift */,
 				9931CEFBBE4870EFBF7BC802 /* OCRTextView.swift */,
+				54403499115FE7D62DD9224F /* OCRHitsView.swift */,
 				394ED75481C71A6CFC59EB44 /* ReadableTextCache.swift */,
 			);
 			path = OCRText;
@@ -2118,6 +2192,7 @@
 			isa = PBXGroup;
 			children = (
 				51FB466D0523A2090FD5A2C1 /* TransferWorkspace.swift */,
+				72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */,
 			);
 			path = Transfer;
 			sourceTree = "<group>";
@@ -2126,7 +2201,9 @@
 			isa = PBXGroup;
 			children = (
 				D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */,
+				A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */,
 				8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */,
+				689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */,
 				3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */,
 			);
 			path = Workspace;
@@ -2411,6 +2488,7 @@
 				FCAC6941077257C48C106544 /* OnAccentForeground.swift */,
 				57E7E433CC493E17CD8B8180 /* QuickAction.swift */,
 				F2B50EE0178307FE06065007 /* QuickActionInbox.swift */,
+				807501B47A8D086FFA7C8081 /* ScanDocumentIntent.swift */,
 				79A24064B8DFF5C72A746B5E /* RecentlyDeletedRoute.swift */,
 				C66D8F813DE3761668AFF369 /* RootView.swift */,
 				A45E527867DD5D06CA066C9A /* SceneDelegate.swift */,
@@ -2475,6 +2553,7 @@
 				5241B2BB232FB6F36DD9E728 /* ExportFormat.swift */,
 				3D7E8C8E20FDBCCFE1670F70 /* ExportService.swift */,
 				C6208BE796EAD32E86084144 /* ExportSheet.swift */,
+				A6B9493D102772B90827EEEE /* ExportPreviewPanel.swift */,
 				75BF9FA0018153EAB779240E /* ExportedFiles.swift */,
 				4DDE1147DABCF85E9FCDFF13 /* PDFPasswordView.swift */,
 				FE187E3A802D3EB659B037DB /* PageSizeOption+DisplayName.swift */,
@@ -2496,6 +2575,7 @@
 				52B6A6848C619D6FA6277524 /* LibraryStartPanel.swift */,
 				924AC79C6D62AD4458D4B877 /* LibraryTextPrompt.swift */,
 				85BD85286579A8E2C2AF0571 /* LibraryView.swift */,
+				88D2AA82AF375296D3615402 /* DocumentTagEditor.swift */,
 				556047207011CE0EC6F5BC08 /* MoveToFolderSheet.swift */,
 				C6CDB472A7000DB6B37AA8F0 /* PageImageView.swift */,
 				5AF08B9DFAF2E17FA3ABA810 /* RecentlyDeletedFolderRow.swift */,
@@ -2509,6 +2589,7 @@
 				F8634A6E0B9C48038A4B93FB /* MarkupWorkspace.swift */,
 				AB477B71FD85F68B417340BA /* OCRLineReview.swift */,
 				1D66B04ABDA53FFD52A5B6A3 /* OCRTextView.swift */,
+				D5BF8AF55EB80D3A2DD64698 /* OCRHitsView.swift */,
 				E0F06147A27AB5975EAAA93B /* ReadableTextCache.swift */,
 				CFFE33C2989C7EAB33884ACC /* OfficeArchive.swift */,
 				146EA33EAA14600FC1EC6016 /* OfficeLayout.swift */,
@@ -2536,8 +2617,11 @@
 				D7FFF800F12A79B6F4FBDF86 /* SignatureInk.swift */,
 				70765D8431492EA0B53C4073 /* SignaturePlacementView.swift */,
 				BD779603CD2407F49BBC020C /* TransferWorkspace.swift */,
+				AEDD0B11658ABF08F41B97BD /* PaperlessDesk.swift */,
 				CC679B2ABC96E2340A59777B /* PDFDeskView.swift */,
+				8B0F48A475F4A5454B087BD0 /* LongImageDesk.swift */,
 				4B06899E5F9BAB01A80337A6 /* ReadingDesk.swift */,
+				D9F996E6A90C58CBB61546A3 /* QRCodeMakerWorkspace.swift */,
 				F31FDF5F849C4354AF6D9C74 /* WorkspaceBar.swift */,
 				DD189C55E9451AB42FC394E9 /* DocumentStore.swift */,
 				409CC6A50435A70D2088A51B /* ModelContainerFactory.swift */,

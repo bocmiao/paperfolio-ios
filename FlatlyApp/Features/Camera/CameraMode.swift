@@ -1,4 +1,46 @@
-import Foundation
+import SwiftUI
+import FlatlyCore
+
+extension ScanQuality {
+    var title: String {
+        switch self {
+        case .compact: String(localized: "Compact")
+        case .standard: String(localized: "Standard")
+        case .detailed: String(localized: "High Resolution")
+        }
+    }
+
+    var scanRecipe: PageRenderRecipe {
+        PageRenderRecipe(filter: .original, captureQuality: self)
+    }
+}
+
+struct ScanQualityMenu: View {
+    @Binding var selection: ScanQuality
+    var compact = false
+
+    var body: some View {
+        Menu {
+            Section("本批所有页面 · 最长边") {
+                Picker("本批扫描清晰度", selection: $selection) {
+                    ForEach(ScanQuality.allCases, id: \.self) { quality in
+                        Text("\(quality.title) · \(String(quality.maxPixelDimension)) px").tag(quality)
+                    }
+                }.pickerStyle(.inline)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(compact ? selection.title : "扫描清晰度 · \(selection.title)")
+                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("本批扫描清晰度")
+        .accessibilityValue("\(selection.title)，最长边 \(String(selection.maxPixelDimension)) 像素")
+        .accessibilityHint("所选清晰度应用于本批全部页面。")
+        .accessibilityIdentifier("scan.quality")
+    }
+}
 
 /// Which camera "Scan" opens (`@AppStorage("cameraMode")`).
 enum CameraMode: String, CaseIterable, Sendable {

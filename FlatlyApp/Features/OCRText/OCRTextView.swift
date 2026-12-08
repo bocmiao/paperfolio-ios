@@ -18,6 +18,7 @@ struct OCRTextView: View {
     @State private var progress: (done: Int, total: Int)?
     @State private var didCopy = false
     @State private var confirmRerun = false
+    @State private var failures = 0
     /// Each page's readable text, kept until that page's OCR changes.
     @State private var readableCache = ReadableTextCache()
 
@@ -26,8 +27,18 @@ struct OCRTextView: View {
         // Decoded and re-flowed only when a page's OCR result changes (ReadableTextCache).
         let readable = readableCache.texts(for: pages)
         let text = Self.fullText(readable)
+        let unfinished = pages.filter { $0.ocr == nil || $0.ocr?.recognitionFailed == true }
         Group {
-            if text.isEmpty && !pages.contains(where: { $0.ocr == nil || $0.ocr?.recognitionFailed == true }) && progress == nil {
+            if !pages.isEmpty && unfinished.count == pages.count && unfinished.allSatisfy({ $0.ocr == nil && $0.ocrText.isEmpty }) && progress == nil {
+                ContentUnavailableView {
+                    Label("提取扫描文字", systemImage: "text.viewfinder")
+                } description: {
+                    Text("共 \(pages.count) 页。提取在设备上完成，之后可校对、复制或搜索正文。")
+                } actions: {
+                    Button("提取文字") { recognize(unfinished, pendingOnly: true) }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("ocr.extract")
+                }
+            } else if text.isEmpty && unfinished.isEmpty && progress == nil {
                 ContentUnavailableView {
                     Label("No Text Recognized", systemImage: "text.magnifyingglass")
                 } description: {
@@ -47,7 +58,7 @@ struct OCRTextView: View {
                 pageList(pages, readable: readable)
             }
         }
-        .navigationTitle(Text("Recognized Text"))
+        .navigationTitle("提取文字")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // A single trailing item: iOS 26 folds extra trailing items into an overflow menu.
@@ -81,7 +92,7 @@ struct OCRTextView: View {
                             } else {
                                 Image(systemName: "doc.on.doc")
                                     .accessibilityHidden(true)
-                                Text("Copy All")
+                                if unfinished.isEmpty { Text("Copy All") } else { Text("复制已提取文字") }
                             }
                         }
                         .fontWeight(.semibold)
@@ -97,9 +108,20 @@ struct OCRTextView: View {
                             Text("Share")
                         }
                     }
-                    .accessibilityLabel(Text("Share"))
+                    .accessibilityLabel(unfinished.isEmpty ? Text("Share") : Text("分享已提取的页面文字"))
                     .accessibilityIdentifier("ocr.shareButton")
                 }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !unfinished.isEmpty && (unfinished.count != pages.count || unfinished.contains { $0.ocr != nil || !$0.ocrText.isEmpty }) && progress == nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("还有 \(unfinished.count) 页待提取。")
+                        .font(.footnote)
+                    Button("提取剩余页面文字") { recognize(unfinished, pendingOnly: true) }
+                        .font(.subheadline).frame(minHeight: 44)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.top, 4).background(.bar)
             }
         }
         .progressOverlay(progress != nil, label: progressLabel, onCancel: cancelOCR)
@@ -109,6 +131,9 @@ struct OCRTextView: View {
             didCopy = false
         }
         .onDisappear { cancelOCR() }
+        .alert("部分页面未能提取", isPresented: Binding(get: { failures > 0 }, set: { if !$0 { failures = 0 } })) {
+            Button("好") { failures = 0 }
+        } message: { Text("有 \(failures) 页未能提取。请检查原页后重试。已保存的有效文字仍可使用。") }
         .confirmationDialog("重新识别会替换已校对的文字和表格", isPresented: $confirmRerun, titleVisibility: .visible) {
             Button("重新识别", role: .destructive) { rerunOCR() }
             Button("保留校对", role: .cancel) {}
@@ -118,6 +143,13 @@ struct OCRTextView: View {
     private func pageList(_ pages: [ScanPage], readable: [String]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
+                if zip(pages, readable).contains(where: { page, text in !text.isEmpty && page.ocr?.recognitionFailed != true }) {
+                    NavigationLink { OCRHitsView(document: document) } label: {
+                        Label("在原图中查找", systemImage: "doc.text.magnifyingglass")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("ocr.findOnPages")
+                }
                 ForEach(Array(pages.enumerated()), id: \.element.id) { offset, page in
                     VStack(alignment: .leading, spacing: 8) {
                         if offset > 0 {
@@ -129,14 +161,9 @@ struct OCRTextView: View {
                             .foregroundStyle(.secondary)
                             .accessibilityAddTraits(.isHeader)
                         if page.ocr?.recognitionFailed == true {
-                            Text("本页识别失败，请检查图像或重新识别。").foregroundStyle(.secondary)
-                        } else if page.ocrData == nil {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("Recognizing text…")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
+                            Text("本页提取失败，可重试剩余页面。").foregroundStyle(.secondary)
+                        } else if page.ocr == nil && page.ocrText.isEmpty {
+                            Text("尚未提取文字").foregroundStyle(.secondary)
                         } else if page.ocrText.isEmpty {
                             Text("No text on this page.")
                                 .italic()
@@ -189,22 +216,27 @@ struct OCRTextView: View {
     }
 
     private func rerunOCR() {
-        let pages = document.orderedPages
+        recognize(document.orderedPages, pendingOnly: false)
+    }
+
+    private func recognize(_ pages: [ScanPage], pendingOnly: Bool) {
         guard !pages.isEmpty, ocrTask == nil else { return }
         let assembler = services.assembler
         ocrGeneration += 1
         let generation = ocrGeneration
         progress = (0, pages.count)
         ocrTask = Task {
+            var failed = 0
             for (i, page) in pages.enumerated() {
                 // Checked before writing progress, so a cancelled run never shows its own.
                 if Task.isCancelled { break }
                 progress = (i, pages.count)
-                await assembler.runOCR(for: [page])
+                if !(await assembler.extractText(forPageID: page.id, replacing: !pendingOnly)) { failed += 1 }
             }
             // Cancelled: cancelOCR() already cleared the overlay, and progress / ocrTask may now
             // belong to a re-run started after the Cancel.
             if generation == ocrGeneration {
+                failures = failed
                 progress = nil
                 ocrTask = nil
             }

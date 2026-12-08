@@ -35,7 +35,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>纸序扫描 uses the camera to scan documents. Scans are processed on your device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>在你选择上传或下载时连接你指定的局域网 WebDAV 服务。</string>
+	<string>在你发起传输时连接指定的局域网 WebDAV 或 Paperless-ngx 服务。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>纸序扫描 uses Face ID to unlock the app.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

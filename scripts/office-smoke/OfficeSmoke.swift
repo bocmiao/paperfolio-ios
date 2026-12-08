@@ -22,6 +22,32 @@ import Foundation
         ])
         let suggested = OfficeLayout.cells(in: form.lines)
         precondition(suggested[2] == ["工时", "", "45.00"])
+        precondition(OfficeLayout.editableCells([[], ["编码", "金额"], ["00123"]]) == [["", ""], ["编码", "金额"], ["00123", ""]])
+        precondition(OfficeLayout.editableCells([]) == [[""]])
+        let correctedLines = [prose.lines[2], prose.lines[0], prose.lines[1]]
+        let reviewedTable = OCRReviewEdits.applyingTable([["校对", "00123"]], original: prose, current: prose)!
+        let merged = OCRReviewEdits.applyingText(correctedLines, original: prose, current: reviewedTable)!
+        precondition(merged.lines == correctedLines && merged.lines[0].boundingBox == prose.lines[2].boundingBox)
+        precondition(merged.manuallyReviewed == true && merged.tableOverride == [["校对", "00123"]])
+        precondition(OCRReviewEdits.applyingTable([["冲突"]], original: prose, current: reviewedTable) == nil)
+        precondition(OCRReviewEdits.applyingText(prose.lines, original: prose, current: merged) == nil)
+        precondition(OCRReviewEdits.applyingTable([["过期"]], original: prose, current: merged) == nil)
+        precondition(OCRReviewEdits.applyingText(correctedLines, original: prose, current: nil) == nil)
+        var failedRecognition = prose
+        failedRecognition.recognitionFailed = true
+        precondition(OCRReviewEdits.applyingText(correctedLines, original: prose, current: failedRecognition) == nil)
+        precondition(OCRReviewEdits.applyingTable([["旧数据"]], original: prose, current: failedRecognition) == nil)
+        for result: OCRResult? in [nil, .empty, prose, failedRecognition] {
+            precondition(!PDFTextLayerMode.imageOnly.requiresExtraction(result))
+            precondition(PDFTextLayerMode.imageOnly.embeddedText(result) == nil)
+        }
+        precondition(PDFTextLayerMode.searchable.requiresExtraction(nil))
+        precondition(PDFTextLayerMode.searchable.requiresExtraction(failedRecognition))
+        precondition(!PDFTextLayerMode.searchable.requiresExtraction(.empty))
+        precondition(!PDFTextLayerMode.searchable.requiresExtraction(prose))
+        precondition(PDFTextLayerMode.searchable.embeddedText(prose) == prose)
+        precondition(PDFTextLayerMode.searchable.embeddedText(failedRecognition) == nil)
+        print("PASS: image-only PDF never extracts or embeds cached text; searchable mode reuses completed pages and retries failures")
         form.tableOverride = suggested + [["=1+1", "a,\"b\"\n第二行", "_x0041_"]]
         let pages = [OfficePage(result: prose, imageAspectRatio: 0.706), OfficePage(result: form, imageAspectRatio: 1.3)]
         for format in OfficeFormat.allCases {
@@ -32,6 +58,6 @@ import Foundation
         precondition(legacy.lines.isEmpty && legacy.tableOverride == nil)
         let restored = try JSONDecoder().decode(OCRResult.self, from: JSONEncoder().encode(form))
         precondition(restored.tableOverride == form.tableOverride)
-        print("PASS: Chinese reflow, old OCR decode, table coordinates, reviewed cells and five exports")
+        print("PASS: Chinese reflow, reordering coordinates, preserved parallel table edits, stale/deleted/failed page rejection, ragged grid recovery, old OCR and five exports")
     }
 }

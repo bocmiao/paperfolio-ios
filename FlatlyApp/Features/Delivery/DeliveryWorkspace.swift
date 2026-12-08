@@ -1,6 +1,23 @@
 import SwiftUI
 import PDFKit
+import UIKit
 import FlatlyCore
+
+private enum DeliveryChange {
+    case removeItems(Set<UUID>, Int)
+    case apply(DeliveryTemplate, Int)
+    case deleteTemplate(DeliveryTemplate)
+    case skipPages(Int)
+
+    var question: String {
+        switch self {
+        case let .removeItems(_, count): "移除清单材料？其中 \(count) 张来源页将取消分配。"
+        case let .apply(template, count): "应用「\(template.name)」后，\(count) 张来源页将取消分配。"
+        case let .deleteTemplate(template): "删除模板「\(template.name)」？"
+        case let .skipPages(count): "有 \(count) 张来源页未分配，本次交付将跳过这些页。"
+        }
+    }
+}
 
 struct DeliveryWorkspace: View {
     let document: ScanDocument
@@ -15,6 +32,8 @@ struct DeliveryWorkspace: View {
     @State private var failure: String?
     @State private var preview = false
     @State private var share = false
+    @State private var pendingChange: DeliveryChange?
+    @State private var activityFeedback: String?
 
     init(document: ScanDocument) {
         self.document = document
@@ -26,6 +45,17 @@ struct DeliveryWorkspace: View {
         _templates = State(initialValue: DeliveryPersistence.templates())
     }
 
+    private struct SourceState: Equatable {
+        let title: String
+        let pages: [UUID]
+        let versions: [Int]
+    }
+
+    private var sourceState: SourceState {
+        let ids = document.orderedPages.map(\.id)
+        return SourceState(title: document.title, pages: ids, versions: ids.map { services.assembler.imageVersion(pageID: $0) })
+    }
+
     private var pageIDs: Set<UUID> { Set(document.pages.map(\.id)) }
     private var unassigned: Int { pageIDs.subtracting(draft.items.flatMap(\.pages)).count }
     private var validation: String? {
@@ -34,6 +64,7 @@ struct DeliveryWorkspace: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
         Form {
             Section {
                 ForEach(draft.items) { item in
@@ -54,7 +85,10 @@ struct DeliveryWorkspace: View {
                         }
                     }
                 }
-                .onDelete { draft.items.remove(atOffsets: $0) }
+                .onDelete { offsets in
+                    let items = offsets.map { draft.items[$0] }
+                    pendingChange = .removeItems(Set(items.map(\.id)), items.flatMap(\.pages).count)
+                }
                 .onMove { draft.items.move(fromOffsets: $0, toOffset: $1) }
                 Button("添加材料", systemImage: "plus") {
                     var name = "材料 \(draft.items.count + 1)"
@@ -69,7 +103,12 @@ struct DeliveryWorkspace: View {
             Section("复用清单") {
                 Menu("选择模板", systemImage: "list.bullet.rectangle") {
                     ForEach(templates) { template in
-                        Button(template.name) { draft = template.applying(to: draft) }
+                        Button(template.name) {
+                            let updated = template.applying(to: draft)
+                            let lost = Set(draft.items.flatMap(\.pages)).subtracting(updated.items.flatMap(\.pages)).count
+                            if lost > 0 { pendingChange = .apply(template, lost) }
+                            else { draft = updated }
+                        }
                     }
                     if templates.isEmpty { Text("还没有模板") }
                 }
@@ -81,16 +120,21 @@ struct DeliveryWorkspace: View {
                     Menu("删除模板", systemImage: "trash") {
                         ForEach(templates) { template in
                             Button(template.name, role: .destructive) {
-                                templates.removeAll { $0.id == template.id }
-                                DeliveryPersistence.saveTemplates(templates)
+                                pendingChange = .deleteTemplate(template)
                             }
                         }
                     }
                 }
             }
             Section {
-                TextField("文件命名规则", text: $draft.namingRule)
-                TextField("用途水印（可选）", text: $draft.watermark)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("文件命名规则").font(.caption).foregroundStyle(.secondary)
+                    TextField("输入文件名", text: $draft.namingRule).accessibilityLabel("文件命名规则")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("用途水印").font(.caption).foregroundStyle(.secondary)
+                    TextField("可选", text: $draft.watermark).accessibilityLabel("用途水印")
+                }
                 Picker("画质", selection: $draft.quality) {
                     Text("高清").tag(CompressionLevel.low)
                     Text("均衡").tag(CompressionLevel.medium)
@@ -101,6 +145,7 @@ struct DeliveryWorkspace: View {
                     Spacer()
                     TextField("不限", value: $draft.limitMB, format: .number)
                         .multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(maxWidth: 85)
+                        .accessibilityLabel("体积上限，单位 MB")
                 }
             } header: {
                 Text("输出设置")
@@ -113,8 +158,10 @@ struct DeliveryWorkspace: View {
             if let output {
                 let over = draft.byteLimit.map { output.bytes > $0 } ?? false
                 Section("生成结果") {
-                    Text(output.url.lastPathComponent).font(.headline)
-                    Text("\(output.pageCount) 页 · \(output.bytes.formatted()) 字节")
+                    Text(output.url.lastPathComponent).font(.headline).textSelection(.enabled)
+                        .id("delivery-result")
+                    Text("\(output.pageCount) 页 · \(ByteCountFormatter.string(fromByteCount: output.bytes, countStyle: .decimal))")
+                        .accessibilityValue("\(output.bytes) 字节")
                     if let limit = draft.byteLimit {
                         Text(over ? "超出上限 \((output.bytes - limit).formatted()) 字节" : "低于或等于上限，余量 \((limit - output.bytes).formatted()) 字节")
                             .foregroundStyle(over ? Color.red : Color.secondary)
@@ -126,36 +173,79 @@ struct DeliveryWorkspace: View {
                             generate()
                         }
                     }
-                    Button("分享或存储到文件", systemImage: "square.and.arrow.up") { share = true }
-                        .disabled(over)
+                    if let activityFeedback { Text(activityFeedback).foregroundStyle(.secondary) }
                 }
             }
             if let failure { Section { Text(failure).foregroundStyle(.red) } }
-            Section {
-                if working != nil {
-                    HStack { ProgressView(); Text(status) }
-                } else {
-                    Button("生成并检查 PDF", systemImage: "doc.badge.gearshape") { generate() }
-                        .disabled(validation != nil)
-                }
-            }
         }
         .disabled(working != nil)
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: output?.url) { _, url in
+            if url != nil { withAnimation { reader.scrollTo("delivery-result", anchor: .center) } }
+        }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                if working != nil {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(status)
+                        Spacer()
+                        Button("取消") { working?.cancel() }.frame(minHeight: 44)
+                    }
+                } else if let output {
+                    let over = draft.byteLimit.map { output.bytes > $0 } ?? false
+                    Button { share = true } label: {
+                        Label(over ? "超出上限，调整后重新生成" : "分享或存储到文件", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                    }.buttonStyle(.borderedProminent).disabled(over)
+                        .accessibilityIdentifier("delivery.share")
+                } else {
+                    if let reason = validation { Text(reason).font(.footnote).foregroundStyle(.secondary) }
+                    Button {
+                        if unassigned > 0 { pendingChange = .skipPages(unassigned) }
+                        else { generate() }
+                    } label: {
+                        Label("生成并检查 PDF", systemImage: "doc.badge.gearshape")
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(validation != nil)
+                        .accessibilityIdentifier("delivery.generate")
+                }
+            }.padding(.horizontal).padding(.vertical, 8).background(.bar)
+        }
         .navigationTitle("材料交付")
         .toolbar {
-            if working != nil { Button("取消生成") { working?.cancel() } }
-            else { EditButton() }
+            if working == nil { EditButton() }
         }
         .onChange(of: draft) { _, new in
             DeliveryPersistence.save(new, documentID: document.id)
             output = nil
             failure = nil
+            activityFeedback = nil
         }
-        .onChange(of: document.modifiedAt) { _, _ in
+        .onChange(of: sourceState) { _, _ in
             draft.reconcile(with: pageIDs)
             output = nil
         }
         .onDisappear { working?.cancel() }
+        .confirmationDialog(pendingChange?.question ?? "", isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
+                            titleVisibility: .visible, presenting: pendingChange) { change in
+            switch change {
+            case let .removeItems(ids, _):
+                Button("移除清单材料", role: .destructive) { draft.items.removeAll { ids.contains($0.id) } }
+            case let .apply(template, _):
+                Button("使用模板", role: .destructive) { draft = template.applying(to: draft) }
+            case let .deleteTemplate(template):
+                Button("删除模板", role: .destructive) {
+                    templates = DeliveryPersistence.templates().filter { $0.id != template.id }
+                    DeliveryPersistence.saveTemplates(templates)
+                }
+            case .skipPages:
+                Button("只生成已分配的页面") { generate() }
+            }
+            Button("取消", role: .cancel) {}
+        }
         .alert("存为清单模板", isPresented: $saveTemplatePrompt) {
             TextField("模板名称", text: $newTemplateName)
             Button("取消", role: .cancel) {}
@@ -166,7 +256,7 @@ struct DeliveryWorkspace: View {
                 let unique = DocumentNaming.uniqueTitle(name, existing: Set(templates.map(\.name)))
                 templates.append(DeliveryTemplate(name: unique, draft: draft))
                 DeliveryPersistence.saveTemplates(templates)
-            }
+            }.disabled(newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("保存材料名称、次序、版式及输出设置。下次使用时重新分配页面。") }
         .sheet(isPresented: $preview) {
             if let output {
@@ -176,7 +266,16 @@ struct DeliveryWorkspace: View {
                 }
             }
         }
-        .sheet(isPresented: $share) { if let output { ShareSheet(items: [output.url]) } }
+        .sheet(isPresented: $share) {
+            if let output {
+                ShareSheet(items: [output.url]) { completed in
+                    if completed {
+                        activityFeedback = "已完成所选操作。"
+                        UIAccessibility.post(notification: .announcement, argument: activityFeedback)
+                    }
+                }
+            }
+        }
     }
 
     private func generate() {
@@ -185,38 +284,40 @@ struct DeliveryWorkspace: View {
         let id = document.id
         output = nil
         failure = nil
-        status = "检查材料文字…"
+        activityFeedback = nil
+        status = "检查材料页面…"
         working = Task { @MainActor in
             defer { working = nil }
             do {
                 let plan = try settings.plan(available: pageIDs)
                 let selected = Set(plan.sheets.flatMap(\.pages))
-                let pending = document.orderedPages.filter { selected.contains($0.id) && ($0.ocr == nil || $0.ocr?.recognitionFailed == true) }.map(\.id)
-                await services.assembler.recognizePendingText(forPageIDs: pending)
                 try Task.checkCancellation()
                 guard let current = services.store.document(id: id), current.deletedAt == nil else {
                     throw DeliveryError.invalid("这份文档已移除。")
                 }
                 var images: [UUID: URL] = [:]
-                var ocr: [UUID: OCRResult] = [:]
                 for page in current.orderedPages where selected.contains(page.id) {
+                    guard !services.assembler.isRendering(pageID: page.id) else {
+                        throw DeliveryError.invalid("第 \(page.index + 1) 页正在更新，请完成后重试。")
+                    }
                     images[page.id] = services.store.imageStore.url(for: page.id, kind: .processed)
-                    if let value = page.ocr, value.recognitionFailed != true { ocr[page.id] = value }
-                    else { throw DeliveryError.invalid("第 \(page.index + 1) 页文字识别未能完成，请重试。") }
                 }
+                guard Set(images.keys) == selected else { throw DeliveryError.invalid("所选页面发生变化，请检查清单后重试。") }
                 let title = current.title
-                let modified = current.modifiedAt
+                let original = sourceState
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent("PaperfolioDelivery", isDirectory: true)
                 status = "排版并核对文件大小…"
-                let worker = Task.detached(priority: .userInitiated) { [images, ocr] in
-                    try DeliveryPDF.write(draft: settings, documentTitle: title, images: images, ocr: ocr, directory: root)
+                let worker = Task.detached(priority: .userInitiated) { [images] in
+                    try DeliveryPDF.write(draft: settings, documentTitle: title, images: images, directory: root)
                 }
                 let built = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 try Task.checkCancellation()
-                guard let latest = services.store.document(id: id), latest.deletedAt == nil, latest.modifiedAt == modified else {
+                guard let latest = services.store.document(id: id), latest.deletedAt == nil, sourceState == original,
+                      !selected.contains(where: { services.assembler.isRendering(pageID: $0) }) else {
                     throw DeliveryError.invalid("原文档在生成期间发生变化，请重新生成。")
                 }
                 output = built
+                UIAccessibility.post(notification: .announcement, argument: "已生成 \(built.pageCount) 页交付文件")
             } catch is CancellationError {
                 status = ""
             } catch {

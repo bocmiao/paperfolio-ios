@@ -11,7 +11,7 @@ struct QuickPDFShareModifier: ViewModifier {
 
     @Environment(AppServices.self) private var services
     @AppStorage("exportPageSize") private var pageSize: PageSizeOption = .regionDefault
-    @AppStorage("exportCompression") private var compression: CompressionLevel = .medium
+    @AppStorage("exportCompression") private var compression: CompressionLevel = .low
 
     @State private var exportTask: Task<Void, Never>?
     @State private var exportLabel: LocalizedStringKey = "Exporting…"
@@ -21,10 +21,13 @@ struct QuickPDFShareModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .progressOverlay(exportTask != nil, label: exportLabel, onCancel: cancelExport)
-            // Shared files stay until the next export, a document deletion or the next launch:
+            // Shared files stay until the document is deleted or the next launch:
             // AirDrop (which can continue after the sheet closes) and Copy may still read them.
             .sheet(item: $shareFiles) { files in
-                ShareSheet(items: files.urls, onComplete: { _ in shareFiles = nil })
+                ShareSheet(items: files.urls) { completed in
+                    if !completed { ScanProcessor.removeTemporaryExport(files.urls) }
+                    shareFiles = nil
+                }
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
             }
@@ -52,26 +55,25 @@ struct QuickPDFShareModifier: ViewModifier {
         let pageSize = pageSize, compression = compression
         exportLabel = "Exporting…"
         exportTask = Task {
+            var urls: [URL] = []
             do {
-                var urls: [URL] = []
-                var isFirstExport = true
                 for (i, id) in ids.enumerated() {
                     let progress: LocalizedStringKey = ids.count > 1 ? "Exporting \(i + 1) of \(ids.count)…" : "Exporting…"
                     exportLabel = progress
                     let prepared = try await ExportService.prepareRequest(
                         documentID: id, format: .pdf, pageSize: pageSize, compression: compression,
-                        services: services, onRecognizing: { exportLabel = "Recognizing text…" }
+                        services: services
                     )
                     // Gone or empty meanwhile: skip it.
                     guard let request = prepared else { continue }
                     exportLabel = progress
-                    // Only the first export clears earlier temp files; the batch's own files stay.
-                    urls += try await ExportService.export(request, processor: services.processor, cleanPrevious: isFirstExport)
-                    isFirstExport = false
+                    urls += try await ExportService.export(request, services: services)
                 }
+                try Task.checkCancellation()
                 exportTask = nil
                 if !urls.isEmpty { shareFiles = ExportedFiles(urls: urls) }
             } catch {
+                ScanProcessor.removeTemporaryExport(urls)
                 // A cancelled export was already cleared by `cancelExport`.
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 exportTask = nil

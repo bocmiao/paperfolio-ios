@@ -6,22 +6,25 @@ import CoreGraphics
 @MainActor
 final class CapturedImageQueue {
     let count: Int
-    /// Reversed so `next()` is a cheap `popLast()`; a fresh buffer nobody else references.
-    private var remaining: [CGImage]
+    private var index = 0
+    private var imageAt: ((Int) -> CGImage?)?
 
-    init(_ images: [CGImage]) {
-        count = images.count
-        remaining = Array(images.reversed())
+    init(count: Int, imageAt: @escaping (Int) -> CGImage?) {
+        self.count = count
+        self.imageAt = imageAt
     }
 
     /// The next image in capture order, or nil once all have been handed out.
-    func next() -> CGImage? {
-        remaining.popLast()
+    func next() -> Result<CGImage, CameraError>? {
+        guard index < count, let imageAt else { return nil }
+        defer { index += 1 }
+        if let image = imageAt(index) { return .success(image) }
+        return .failure(.noPhotoData)
     }
 
     /// Drops every image not yet handed out, so `next()` returns nil from now on. Used by Stop:
     /// the images are released at once.
     func discardRemaining() {
-        remaining.removeAll()
+        imageAt = nil
     }
 }

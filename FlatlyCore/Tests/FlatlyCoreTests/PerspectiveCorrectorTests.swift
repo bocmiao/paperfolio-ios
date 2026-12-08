@@ -4,6 +4,16 @@ import CoreGraphics
 @testable import FlatlyCore
 
 struct PerspectiveCorrectorTests {
+    @Test func captureTiersLimitTheRenderedCorrectionAndAvoidUpscaling() throws {
+        let photo = Synthetic.redCornerImage(width: 900, height: 420)
+        let output = try PerspectiveCorrector().correct(photo, to: .fullFrame, maxDimension: 300)
+        #expect(output.width == 300 && output.height == 140)
+        let small = try PerspectiveCorrector().correct(photo, to: .fullFrame, maxDimension: 1600)
+        #expect(small.width == 900 && small.height == 420)
+        #expect(ScanQuality.standard.sourceDecodeLimit(pageArea: 1) == 2800)
+        #expect(ScanQuality.compact.sourceDecodeLimit(pageArea: 0.25) == 3200)
+        #expect(ScanQuality.detailed.sourceDecodeLimit(pageArea: 0.001) == 5120)
+    }
     @Test func flattensSkewedWhiteSheet() throws {
         let width = 1000, height = 800
         // Pixel corners, bottom-left origin (CoreGraphics context space).

@@ -16,8 +16,7 @@ import FlatlyCore
 /// Filter changes keep both.
 ///
 /// Edits are rendered with `DocumentAssembler.applyDeferringOCR` / `readjustCornersDeferringOCR`
-/// behind a progress overlay; OCR is then re-run in the background, debounced per page at utility
-/// priority (`DocumentAssembler.scheduleOCR(forPageID:)`), so the UI is not blocked.
+/// behind a progress overlay. A changed image invalidates any previously extracted text.
 /// Pages are always re-resolved by id (`DocumentStore.page(id:)`) before they are written.
 /// A render keeps going when the user leaves with Back; renders of one page are serialised by
 /// `DocumentAssembler`, and a re-opened editor shows the "Updating page…" overlay (no tool can
@@ -25,16 +24,20 @@ import FlatlyCore
 /// (`DocumentAssembler.isRendering(pageID:)`).
 ///
 /// Apply to All (filter bar) re-renders every other page with the shown page's filter, one page at
-/// a time behind a cancellable overlay (leaving the editor cancels it too); OCR for the changed
-/// pages runs afterwards in the background.
+/// a time behind a cancellable overlay.
 struct PageEditorView: View {
     let document: ScanDocument
     /// Presents the edge adjustment for the initial page as soon as the editor appears.
     private let startsWithEdgeAdjustment: Bool
 
-    init(document: ScanDocument, pageID: UUID, startsWithEdgeAdjustment: Bool = false) {
+    private let startsWithAdjustments: Bool
+    private let initialPageID: UUID
+
+    init(document: ScanDocument, pageID: UUID, startsWithEdgeAdjustment: Bool = false, startsWithAdjustments: Bool = false) {
         self.document = document
+        self.initialPageID = pageID
         self.startsWithEdgeAdjustment = startsWithEdgeAdjustment
+        self.startsWithAdjustments = startsWithAdjustments
         _selection = State(initialValue: pageID)
     }
 
@@ -58,7 +61,8 @@ struct PageEditorView: View {
     @State private var bulkTask: Task<Void, Never>?
     @State private var cropSession: CropSession?
     @State private var cornerSession: CornerSession?
-    @State private var signatureTarget: SignatureTarget?
+    @State private var signatureTarget: RecipeTarget?
+    @State private var adjustmentTarget: RecipeTarget?
     @State private var pendingChange: PendingChange?
     @State private var confirmDeletePage = false
     @State private var confirmRemoveSignature = false
@@ -81,10 +85,11 @@ struct PageEditorView: View {
         let quad: Quadrilateral
     }
 
-    private struct SignatureTarget: Identifiable {
+    private struct RecipeTarget: Identifiable {
         /// The page id.
         let id: UUID
         let recipe: PageRenderRecipe
+        let imageVersion: Int
     }
 
     /// A change that would drop the page's signature (or, for new edges, its crop) and therefore
@@ -165,17 +170,27 @@ struct PageEditorView: View {
                 label: busyLabel ?? "Updating page…",
                 onCancel: cancelAction
             )
-            .onChange(of: selection) {
+            .onChange(of: selection) { _, id in
                 zoom = 1
+                if id != initialPageID { didRunInitialAction = true }
             }
-            .onChange(of: pages.map(\.id)) { _, ids in
-                // The shown page was removed elsewhere: fall back to the first remaining one.
-                if !ids.contains(selection), let first = ids.first { selection = first }
+            .onChange(of: pages.map(\.id), initial: true) { _, ids in
+                if !ids.contains(selection), let first = ids.first {
+                    // A stale shortcut must never open a different page's adjustments.
+                    didRunInitialAction = true
+                    selection = first
+                }
             }
-            .task {
-                guard startsWithEdgeAdjustment, !didRunInitialAction else { return }
+            .task(id: services.assembler.isRendering(pageID: current.id)) {
+                guard !didRunInitialAction, document.deletedAt == nil,
+                      current.id == initialPageID, current.id == selection,
+                      !services.assembler.isRendering(pageID: current.id) else { return }
                 didRunInitialAction = true
-                requestEdgeAdjustment()
+                if startsWithEdgeAdjustment {
+                    requestEdgeAdjustment()
+                } else if startsWithAdjustments {
+                    adjustmentTarget = recipeTarget(for: current)
+                }
             }
             // Leaving the editor (Back or swipe-back, which the overlay doesn't cover) stops
             // Apply to All like Cancel does: nobody is left to see its progress or errors, and a
@@ -235,6 +250,10 @@ struct PageEditorView: View {
                     r.signature = placement
                     apply(r, to: target.id, label: "Placing signature…", feedback: Haptics.success)
                 }
+            }
+            .fullScreenCover(item: $adjustmentTarget) { target in
+                PageAdjustmentSheet(document: document, pageID: target.id, recipe: target.recipe,
+                                    imageVersion: target.imageVersion)
             }
     }
 
@@ -314,6 +333,15 @@ struct PageEditorView: View {
         // Top-aligned: a two-line caption must not push its icon out of line.
         HStack(alignment: .top, spacing: 0) {
             Button {
+                adjustmentTarget = recipeTarget(for: page)
+            } label: {
+                Label("调整", systemImage: "slider.horizontal.3")
+            }
+            .accessibilityLabel(Text("图像调整"))
+            .accessibilityShowsLargeContentViewer()
+            .accessibilityIdentifier("editor.adjustmentsButton")
+
+            Button {
                 withAnimation(.easeInOut(duration: 0.25)) { showFilters.toggle() }
             } label: {
                 Label("Filter", systemImage: "camera.filters")
@@ -355,7 +383,7 @@ struct PageEditorView: View {
             .accessibilityIdentifier("editor.rotateRightButton")
 
             Button {
-                signatureTarget = SignatureTarget(id: page.id, recipe: page.recipe)
+                signatureTarget = recipeTarget(for: page)
             } label: {
                 Label("Sign", systemImage: "signature")
             }
@@ -413,6 +441,10 @@ struct PageEditorView: View {
         document.orderedPages.first { $0.id == selection }
     }
 
+    private func recipeTarget(for page: ScanPage) -> RecipeTarget {
+        RecipeTarget(id: page.id, recipe: page.recipe, imageVersion: services.assembler.imageVersion(pageID: page.id))
+    }
+
     private func setFilter(_ filter: ScanFilter) {
         guard let page = currentPage else { return }
         var r = page.recipe
@@ -423,8 +455,7 @@ struct PageEditorView: View {
 
     /// Re-renders every page with the shown page's filter, one page at a time (each render plus
     /// recipe write is atomic and cancellation, by Cancel or leaving the editor, is checked only
-    /// between pages, so the document is never half-written), then recognises the changed pages'
-    /// text in the background.
+    /// between pages).
     private func applyCurrentFilterToAllPages() {
         guard busyLabel == nil, let current = currentPage, !services.assembler.isRendering(pageID: current.id) else { return }
         let filter = current.recipe.filter
@@ -434,7 +465,6 @@ struct PageEditorView: View {
         let first: LocalizedStringKey = "Applying filter… \(1) of \(total)"
         busyLabel = first
         bulkTask = Task {
-            var changed: [UUID] = []
             var failure: Error?
             for (offset, id) in ids.enumerated() {
                 if Task.isCancelled { break }
@@ -446,16 +476,10 @@ struct PageEditorView: View {
                 do {
                     try await assembler.applyDeferringOCR(recipe: recipe, to: page)
                     cache.invalidate(pageID: id)
-                    changed.append(id)
                 } catch {
                     failure = error
                     break
                 }
-            }
-            // Every changed page had its text cleared: recognise it also after a cancel or error.
-            if !changed.isEmpty {
-                let pending = changed
-                Task(priority: .utility) { await assembler.recognizePendingText(forPageIDs: pending) }
             }
             if let failure {
                 errorMessage = failure.localizedDescription
@@ -535,7 +559,6 @@ struct PageEditorView: View {
                 try await assembler.applyDeferringOCR(recipe: recipe, to: target)
                 cache.invalidate(pageID: pageID)
                 feedback()
-                scheduleOCR(for: pageID)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -552,16 +575,11 @@ struct PageEditorView: View {
                 try await assembler.readjustCornersDeferringOCR(target, quad: quad)
                 cache.invalidate(pageID: pageID)
                 Haptics.lightImpact()
-                scheduleOCR(for: pageID)
             } catch {
                 errorMessage = error.localizedDescription
             }
             busyLabel = nil
         }
-    }
-
-    private func scheduleOCR(for pageID: UUID) {
-        services.assembler.scheduleOCR(forPageID: pageID)
     }
 
     private func openCrop() {

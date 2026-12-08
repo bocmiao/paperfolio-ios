@@ -25,6 +25,8 @@ struct LibraryArchive: Codable, Sendable, Equatable {
         var created: Date
         var modified: Date
         var folder: UUID?
+        var tags: [String]? = nil
+        var favorite: Bool? = nil
         var pages: [PageEntry]
     }
     var format = 1
@@ -64,7 +66,7 @@ extension DocumentStore {
         }
         let active = documents.map { doc in
             LibraryArchive.DocumentEntry(id: doc.id, title: doc.title, created: doc.createdAt,
-                modified: doc.modifiedAt, folder: doc.folder?.id,
+                modified: doc.modifiedAt, folder: doc.folder?.id, tags: doc.tags.isEmpty ? nil : doc.tags, favorite: doc.favoriteFlag,
                 pages: doc.orderedPages.map { page in
                     LibraryArchive.PageEntry(id: page.id, created: page.createdAt, recipe: page.recipeData,
                         text: page.ocrData, quad: page.detectedQuadData, width: page.widthPx,
@@ -92,6 +94,8 @@ extension DocumentStore {
             let doc = ScanDocument(id: entry.id, title: entry.title, createdAt: entry.created, folder: entry.folder.flatMap { folderMap[$0] })
             writer.insert(doc)
             doc.modifiedAt = entry.modified
+            doc.tags = entry.tags ?? []
+            doc.favoriteFlag = entry.favorite
             for (index, item) in entry.pages.enumerated() {
                 let page = ScanPage(id: item.id, index: index, createdAt: item.created, hasSource: item.hasSource,
                     widthPx: item.width, heightPx: item.height)

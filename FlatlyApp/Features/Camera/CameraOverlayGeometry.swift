@@ -12,6 +12,13 @@ import FlatlyCore
 ///     x = rect.minX + qx * rect.width
 ///     y = rect.minY + (1 - qy) * rect.height      // flip: view space has a top-left origin
 enum CameraOverlayGeometry {
+    /// Size of the uncropped camera card inside the space left by the controls.
+    static func fittedSize(imageSize: CGSize, in available: CGSize) -> CGSize {
+        guard imageSize.width > 0, imageSize.height > 0, available.width > 0, available.height > 0 else { return .zero }
+        let scale = min(available.width / imageSize.width, available.height / imageSize.height)
+        return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    }
+
     /// The rect the whole upright frame of `imageSize` covers when aspect-filled into `bounds`.
     static func aspectFillRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }

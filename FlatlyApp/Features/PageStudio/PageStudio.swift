@@ -5,6 +5,7 @@ struct PageStudio: View {
     let document: ScanDocument
     @Environment(AppServices.self) private var services
     @Environment(ImageCache.self) private var cache
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var mode: StudioMode = .book
     @State private var pageIndex = 0
     @State private var allPages = false
@@ -18,14 +19,16 @@ struct PageStudio: View {
     @State private var erasures: [UUID: [CGRect]] = [:]
     @State private var masks: [UUID: [CGRect]] = [:]
     @State private var maskDigests: [UUID: Data] = [:]
-    @State private var before = false
+    @State private var comparison: StudioComparison = .result
     @State private var preview: StudioPreview?
     @State private var loadedKey: PreviewKey?
+    @State private var comparisonImages: [PreviewKey: StudioPreview] = [:]
     @State private var previewError: String?
     @State private var failure: String?
     @State private var notice: String?
     @State private var copyID: UUID?
     @State private var sharing: ExportedFiles?
+    @State private var expandedPreview = false
     @State private var task: Task<Void, Never>?
     @State private var progress = 0
     @State private var total = 0
@@ -36,7 +39,7 @@ struct PageStudio: View {
         let mode: StudioMode
         let rotation: Rotation
         let ink: WorksheetInk
-        let before: Bool
+        let comparison: StudioComparison
         let seam: Double
         let curvature: BookCurvature
         let whole: Bool
@@ -48,9 +51,10 @@ struct PageStudio: View {
         .init(mode: mode, ink: ink, rotation: rotation, rightFirst: rightFirst, curvature: curvature)
     }
     private var previewKey: PreviewKey {
-        .init(pageID: page?.id, generation: page.map { cache.generation(for: $0.id) } ?? 0,
-              mode: mode, rotation: rotation, ink: ink, before: before,
-              seam: mode == .book ? (page.flatMap { seams[$0.id] } ?? 0.5) : 0.5,
+        let warping = comparison == .result && mode == .book && curvature != .flat
+        return .init(pageID: page?.id, generation: page.map { cache.generation(for: $0.id) } ?? 0,
+              mode: mode, rotation: rotation, ink: ink, comparison: comparison,
+              seam: warping ? (page.flatMap { seams[$0.id] } ?? 0.5) : 0.5,
               curvature: mode == .book ? curvature : .flat,
               whole: mode == .book && (page.map { wholePages.contains($0.id) } ?? false))
     }
@@ -60,48 +64,57 @@ struct PageStudio: View {
     var body: some View {
         Group {
             if let page {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Picker("页面工具", selection: $mode) {
-                            ForEach(StudioMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                GeometryReader { geometry in
+                    if geometry.size.height >= 490 && !dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: 0) {
+                            previewPanel(page, height: min(305, geometry.size.height * 0.37))
+                            Divider()
+                            ScrollView { settingsPanel(page) }
                         }
-                        .pickerStyle(.segmented)
-                        pageStrip
-                        HStack {
-                            Text("第 \(page.index + 1) / \(pages.count) 页").font(.headline)
-                            Spacer()
-                            Button(before ? "查看处理效果" : "查看处理前") { before.toggle() }
-                                .font(.subheadline)
-                        }
-                        canvas(page)
-                        controls(page)
-                        if mode != .redact && pages.count > 1 {
-                            Picker("处理范围", selection: $allPages) {
-                                Text("仅当前页").tag(false)
-                                Text("全部 \(pages.count) 页").tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                        }
-                        if let notice {
-                            Label(notice, systemImage: "checkmark.circle").font(.callout)
-                            if let copyID {
-                                NavigationLink("打开副本", value: copyID)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                previewPanel(page, height: max(150, min(220, geometry.size.height * 0.50)))
+                                settingsPanel(page)
                             }
                         }
                     }
-                    .padding()
-                    .disabled(busy)
                 }
+                .disabled(busy)
                 .safeAreaInset(edge: .bottom) { actionBar }
             } else {
                 ContentUnavailableView("文档还没有页面", systemImage: "doc")
             }
         }
-        .navigationTitle("页面工具")
+        .navigationTitle("页面处理")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: mode) { _, _ in before = false; notice = nil }
+        .toolbar {
+            if page != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { expandedPreview = true } label: {
+                        Label("放大页面", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }.disabled(busy).accessibilityIdentifier("studio.expand")
+                }
+            }
+        }
+        .onChange(of: mode) { _, _ in comparison = .result; notice = nil; copyID = nil }
         .task(id: previewKey) { await loadPreview(previewKey) }
         .onDisappear { task?.cancel() }
+        .sheet(isPresented: $expandedPreview) {
+            if let page {
+                NavigationStack {
+                    VStack(spacing: 12) {
+                        canvas(page)
+                        comparisonPicker
+                        if comparison == .result && (mode == .worksheet || mode == .redact) { undoMark(page) }
+                    }
+                    .padding()
+                    .navigationTitle("第 \(page.index + 1) 页")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { expandedPreview = false } } }
+                }.presentationDetents([.large])
+            }
+        }
         .sheet(item: $sharing) { files in
             // AirDrop may still be reading a successful share after this sheet closes.
             ShareSheet(items: files.urls) { completed in
@@ -114,44 +127,87 @@ struct PageStudio: View {
         } message: { Text(failure ?? "") }
     }
 
-    private var pageStrip: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 8) {
-                ForEach(pages, id: \.id) { item in
-                    Button {
-                        pageIndex = item.index
-                        before = false
-                    } label: {
-                        VStack(spacing: 3) {
-                            PageImageView(page: item)
-                                .frame(width: 42, height: 48)
-                            HStack(spacing: 2) {
+    private func previewPanel(_ page: ScanPage, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let tools = Picker("处理工具", selection: $mode) {
+                ForEach(StudioMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            if dynamicTypeSize.isAccessibilitySize { tools.pickerStyle(.menu) } else { tools.pickerStyle(.segmented) }
+            HStack {
+                if pages.count > 1 {
+                    Menu {
+                        ForEach(pages, id: \.id) { item in
+                            Button {
+                                selectPage(item.index)
+                            } label: {
                                 if mode == .redact && !(masks[item.id] ?? []).isEmpty {
-                                    Image(systemName: "checkmark.shield.fill")
-                                }
-                                Text("\(item.index + 1)")
-                            }.font(.caption2)
+                                    Label("第 \(item.index + 1) 页，已遮敏", systemImage: "checkmark.shield")
+                                } else { Text("第 \(item.index + 1) 页") }
+                            }
                         }
-                        .padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6)
-                            .stroke(item.id == page?.id ? Color.accentColor : Color.clear, lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("第 \(item.index + 1) 页")
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("第 \(page.index + 1) / \(pages.count) 页").font(.subheadline.weight(.semibold))
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }.frame(minHeight: 44)
+                    }.accessibilityLabel("选择页面，第 \(page.index + 1) 页，共 \(pages.count) 页")
+                    Spacer()
+                    pageButton("上一页", symbol: "chevron.left", index: page.index - 1)
+                    pageButton("下一页", symbol: "chevron.right", index: page.index + 1)
+                } else {
+                    Text("第 1 页").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 }
-            }.padding(2)
-        }
-        .scrollIndicators(.hidden)
+            }
+            canvas(page).frame(height: height)
+            comparisonPicker
+        }.padding(.horizontal).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var comparisonPicker: some View {
+        let picker = Picker("预览对照", selection: $comparison) {
+            ForEach(StudioComparison.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.accessibilityIdentifier("studio.comparison")
+        if dynamicTypeSize.isAccessibilitySize { picker.pickerStyle(.menu) } else { picker.pickerStyle(.segmented) }
+    }
+
+    private func pageButton(_ title: String, symbol: String, index: Int) -> some View {
+        Button { selectPage(index) } label: {
+            Image(systemName: symbol).frame(width: 44, height: 44)
+        }.accessibilityLabel(Text(verbatim: title)).disabled(!pages.indices.contains(index))
+    }
+
+    private func selectPage(_ index: Int) {
+        pageIndex = index
+        comparison = .result
+    }
+
+    private func settingsPanel(_ page: ScanPage) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if comparison == .result {
+                controls(page)
+                if mode != .redact && pages.count > 1 {
+                    Picker("处理范围", selection: $allPages) {
+                        Text("仅当前页").tag(false)
+                        Text("全部 \(pages.count) 页").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+            } else {
+                Label(comparison == .original ? "保存的来源图像，可能包含页面周围的背景。" : "进入页面处理时的扫描件，保留之前的裁切和滤镜。",
+                      systemImage: "photo").font(.callout).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding()
     }
 
     private func canvas(_ page: ScanPage) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.10))
             if let preview, loadedKey == previewKey ||
-                (mode == .book && loadedKey?.mode == .book && loadedKey?.pageID == page.id && loadedKey?.before == before) {
+                (mode == .book && comparison == .result && loadedKey?.mode == .book && loadedKey?.pageID == page.id &&
+                 loadedKey?.comparison == .result && loadedKey?.generation == previewKey.generation) {
                 StudioCanvas(image: preview.image, mode: mode, seam: seams[page.id] ?? 0.5,
-                             showSeam: !wholePages.contains(page.id),
-                             regions: regions(for: page.id), before: before) { rect in
+                             showSeam: !wholePages.contains(page.id), rightFirst: rightFirst,
+                             regions: regions(for: page.id), before: comparison != .result,
+                             moveSeam: { seams[page.id] = $0 }) { rect in
                     if mode == .redact, let digest = preview.digest {
                         masks[page.id, default: []].append(rect)
                         maskDigests[page.id] = digest
@@ -165,7 +221,7 @@ struct PageStudio: View {
             } else {
                 ProgressView()
             }
-        }.frame(height: 305)
+        }
     }
 
     @ViewBuilder
@@ -179,14 +235,14 @@ struct PageStudio: View {
                 }))
             if !wholePages.contains(page.id) {
                 HStack {
-                    Text("本页书缝位置")
+                    Text("书缝位置")
                     Spacer()
                     Text((seams[page.id] ?? 0.5).formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit()
                 }
                 Slider(value: Binding(get: { seams[page.id] ?? 0.5 }, set: { seams[page.id] = $0 }),
                        in: 0.1...0.9, step: 0.005).accessibilityLabel("书缝位置")
-                Button("根据阴影建议书缝") {
+                Button("按阴影定位书缝") {
                     let id = page.id
                     let originalSeam = seams[id]
                     let generation = cache.generation(for: id)
@@ -225,7 +281,7 @@ struct PageStudio: View {
                 .font(.footnote).foregroundStyle(.secondary)
             undoMark(page)
         case .redact:
-            Text("拖框覆盖证件号等内容。只分享已标记页，每页生成一张独立 PNG。")
+            Text("在图上拖框遮住证件号等信息。每张已标记的页面单独导出为 PNG。")
                 .font(.footnote).foregroundStyle(.secondary)
             undoMark(page)
         }
@@ -239,15 +295,27 @@ struct PageStudio: View {
     }
 
     @ViewBuilder private var actionBar: some View {
-        VStack {
+        VStack(spacing: 8) {
             if busy {
-                ProgressView(value: Double(progress), total: Double(max(1, total)))
+                if mode != .redact { ProgressView(value: Double(progress), total: Double(max(1, total))) }
                 HStack {
+                    if mode == .redact { ProgressView().controlSize(.small) }
                     Text(mode == .redact ? "正在制作遮敏图片…" : "正在处理 \(progress) / \(total) 页")
                     Spacer()
                     Button("取消") { task?.cancel() }
                 }.font(.footnote)
+            } else if comparison != .result {
+                Button("返回处理效果") { comparison = .result }
+                    .buttonStyle(.bordered).controlSize(.large)
             } else {
+                if let notice {
+                    HStack {
+                        Image(systemName: "doc.on.doc").accessibilityHidden(true)
+                        Text(notice).lineLimit(2)
+                        Spacer(minLength: 4)
+                        if let copyID { NavigationLink("打开副本", value: copyID).fixedSize() }
+                    }.font(.footnote)
+                }
                 Button {
                     start()
                 } label: {
@@ -256,9 +324,10 @@ struct PageStudio: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(before || loadedKey != previewKey || (mode == .redact && markedPages == 0))
+                .controlSize(.large)
+                .disabled(loadedKey != previewKey || (mode == .redact && markedPages == 0))
             }
-        }.padding().background(.bar)
+        }.frame(maxWidth: .infinity).padding(.horizontal).padding(.vertical, 8).background(.bar)
     }
 
     private func regions(for id: UUID) -> [CGRect] { mode == .redact ? masks[id] ?? [] : erasures[id] ?? [] }
@@ -274,11 +343,24 @@ struct PageStudio: View {
         guard let page else { return }
         do {
             let source = input(for: page)
-            if key.mode == .book && !key.before { try await Task.sleep(for: .milliseconds(100)) }
-            let result = try await StudioPageService(processor: services.processor)
-                .preview(source, operation: operation, before: before)
+            let result: StudioPreview
+            if let existing = comparisonImages[key] {
+                result = existing
+            } else {
+                if key.mode == .book && key.curvature != .flat && key.comparison == .result {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                result = try await StudioPageService(processor: services.processor)
+                    .preview(source, operation: operation, comparison: key.comparison)
+            }
             guard !Task.isCancelled, key == previewKey else { return }
-            if key.mode == .redact, let old = maskDigests[source.id], old != result.digest {
+            // Keep at most one image per comparison for the current page revision. Re-read
+            // the underlying bytes when returning to add redactions so their digest is current.
+            comparisonImages = comparisonImages.filter {
+                $0.key.pageID == key.pageID && $0.key.generation == key.generation && $0.key.comparison != key.comparison
+            }
+            if key.mode != .redact || key.comparison != .result { comparisonImages[key] = result }
+            if key.mode == .redact, key.comparison == .result, let old = maskDigests[source.id], old != result.digest {
                 masks[source.id] = nil
                 maskDigests[source.id] = nil
                 failure = "页面内容已更改，请重新标出遮盖区域。"
@@ -294,7 +376,7 @@ struct PageStudio: View {
     }
 
     private func start() {
-        guard !busy, let page, !before, loadedKey == previewKey else { return }
+        guard !busy, let page, comparison == .result, loadedKey == previewKey else { return }
         let sourcePages = mode == .redact ? pages.filter { !(masks[$0.id] ?? []).isEmpty } : (allPages ? pages : [page])
         guard !sourcePages.isEmpty else { return }
         let inputs = sourcePages.map(input(for:))
@@ -311,7 +393,7 @@ struct PageStudio: View {
             var prepared: [ScanProcessor.PreparedPage] = []
             do {
                 if op.mode == .redact {
-                    let urls = try await helper.writeRedactions(inputs)
+                    let urls = try await helper.writeRedactions(inputs, documentID: sourceID)
                     guard !Task.isCancelled else { ScanProcessor.removeTemporaryExport(urls); return }
                     sharing = ExportedFiles(urls: urls)
                     return
@@ -331,8 +413,6 @@ struct PageStudio: View {
                 } else {
                     notice = "已生成《\(copy.title)》，共 \(result.pages.count) 页"
                 }
-                let ids = result.pages.map(\.id)
-                Task(priority: .utility) { await services.assembler.recognizePendingText(forPageIDs: ids) }
             } catch {
                 for page in prepared { await services.processor.discardStagedImport(pageID: page.id) }
                 if !Task.isCancelled && !(error is CancellationError) { failure = error.localizedDescription }

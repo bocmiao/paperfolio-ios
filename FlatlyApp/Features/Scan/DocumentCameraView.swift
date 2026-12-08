@@ -6,7 +6,7 @@ import VisionKit
 /// already perspective-corrected pages as upright `CGImage`s. Check `isSupported` first (the
 /// simulator has no document camera).
 struct DocumentCameraView: UIViewControllerRepresentable {
-    let onFinish: ([CGImage]) -> Void
+    let onFinish: (CapturedImageQueue) -> Void
     let onCancel: () -> Void
     let onError: (Error) -> Void
 
@@ -36,16 +36,9 @@ struct DocumentCameraView: UIViewControllerRepresentable {
         }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
-            var images: [CGImage] = []
-            images.reserveCapacity(scan.pageCount)
-            for index in 0..<scan.pageCount {
-                autoreleasepool {
-                    if let image = scan.imageOfPage(at: index).uprightCGImage() {
-                        images.append(image)
-                    }
-                }
-            }
-            parent.onFinish(images)
+            parent.onFinish(CapturedImageQueue(count: scan.pageCount) { index in
+                autoreleasepool { scan.imageOfPage(at: index).uprightCGImage() }
+            })
         }
 
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {

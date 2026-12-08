@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import PDFKit
 import FlatlyCore
 
 /// Drives FlatlyCore for the app off the main actor: writes page image files, renders recipes,
@@ -39,11 +40,11 @@ actor ScanProcessor {
         let focalLength35mm: Double?
     }
 
-    /// Longest side kept for imported photos (memory + speed; plenty for OCR and print).
+    /// Earlier recipes lack a resolution tier. Only legacy PDF rasterization used this limit.
     static let importMaxDimension = 3500
     /// Longest side of the image shown in the corner editor (import review, camera review, Adjust
-    /// Edges). Quads are normalised, so this only affects on-screen sharpness; detection and
-    /// correction use the stored source.
+    /// Edges). Detection uses a bounded frame and stores normalized corners. Correction reloads
+    /// the retained source and is independent of the on-screen preview dimensions.
     static let reviewMaxDimension = 2000
 
     let imageStore: PageImageStore
@@ -52,7 +53,6 @@ actor ScanProcessor {
     private let corrector = PerspectiveCorrector()
     private let renderer = PageRenderer()
     private let thumbnails = ThumbnailGenerator()
-    private let recognizer = TextRecognizer()
     private let transforms = ImageTransforms()
     private let rasterizer = PDFPageRasterizer()
 
@@ -69,9 +69,15 @@ actor ScanProcessor {
     nonisolated func preparePage(correctedImage: CGImage, recipe: PageRenderRecipe = .default) async throws -> PreparedPage {
         let id = UUID()
         do {
-            try imageStore.write(try codec.jpegData(correctedImage, quality: 0.92), for: id, kind: .original)
-            let size = try renderProcessed(pageID: id, original: correctedImage, recipe: recipe)
-            return PreparedPage(id: id, recipe: recipe, widthPx: size.width, heightPx: size.height, hasSource: false, quad: nil)
+            if recipe.captureQuality != nil {
+                // VisionKit only returns the already cropped image. Keep every pixel it supplied.
+                try imageStore.write(try codec.pngData(correctedImage), for: id, kind: .source)
+            }
+            let original = try sizedForScan(correctedImage, recipe: recipe)
+            try imageStore.write(try codec.jpegData(original, quality: 0.92), for: id, kind: .original)
+            let size = try renderProcessed(pageID: id, original: original, recipe: recipe)
+            return PreparedPage(id: id, recipe: recipe, widthPx: size.width, heightPx: size.height,
+                                hasSource: recipe.captureQuality != nil, quad: nil)
         } catch {
             try? imageStore.delete(pageID: id)
             throw error
@@ -80,10 +86,8 @@ actor ScanProcessor {
 
     // MARK: Import
 
-    /// Decodes an imported photo, stores it as `source`, detects the document quad on the
-    /// full-resolution decode and returns a downsampled copy (≤ `previewMaxDimension`) for the
-    /// corner editor; the large decode is released when this returns. `index` picks the image inside
-    /// the file (a page of a multi-page TIFF); 0 for photos.
+    /// Detects the quad using a bounded preview and retains the original photo or selected TIFF
+    /// frame for the final correction. Only the small review preview is returned to the UI.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
@@ -92,11 +96,15 @@ actor ScanProcessor {
         // Read before decoding (camera photos only; it describes the first image). Downsampling
         // keeps the frame's aspect, so `source` stays valid for it.
         let focal = index == 0 ? codec.focalLength35mm(of: imageData) : nil
-        let image = try codec.decode(imageData, index: index, maxDimension: Self.importMaxDimension)
-        // `source` keeps only this one EXIF tag (no GPS etc.), so later edge adjustments can use it.
-        try imageStore.write(try codec.jpegData(image, quality: 0.92, focalLength35mm: focal), for: id, kind: .source)
+        let image = try codec.decode(imageData, index: index, maxDimension: Self.reviewMaxDimension)
         let detection = try detector.detect(in: image)
         let preview = try transforms.resized(image, maxDimension: previewMaxDimension)
+        do {
+            try imageStore.write(try codec.sourceFrameData(imageData, index: index), for: id, kind: .source)
+        } catch {
+            try? imageStore.delete(pageID: id)
+            throw error
+        }
         return StagedImport(id: id, image: preview, detection: detection, focalLength35mm: focal)
     }
 
@@ -106,27 +114,37 @@ actor ScanProcessor {
     @concurrent
     #endif
     nonisolated func finishImport(pageID: UUID, quad: Quadrilateral, recipe: PageRenderRecipe = .default) async throws -> PreparedPage {
-        let sourceData = try imageStore.read(for: pageID, kind: .source)
-        let source = try codec.decode(sourceData)
-        let original = try corrector.correct(source, to: quad, focalLength35mm: codec.focalLength35mm(of: sourceData))
+        let original = try correctedSource(pageID: pageID, quad: quad, recipe: recipe)
         try imageStore.write(try codec.jpegData(original, quality: 0.92), for: pageID, kind: .original)
         let size = try renderProcessed(pageID: pageID, original: original, recipe: recipe)
         return PreparedPage(id: pageID, recipe: recipe, widthPx: size.width, heightPx: size.height, hasSource: true, quad: quad)
     }
 
-    /// Rasterizes page `index` of the PDF at `url` (≤ `importMaxDimension`, on white, upright),
-    /// stores it as a new page's `original` and renders it with `recipe`. The page has no `source`:
-    /// Adjust Edges promotes `original`, as it does for Apple-scanner pages.
+    /// Rasterizes the chosen PDF page at the requested scan size. Retains a standalone PDF page
+    /// with its vector content so previews and later edge edits can render the source again.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
     nonisolated func preparePDFPage(at url: URL, index: Int, recipe: PageRenderRecipe) async throws -> PreparedPage {
         let id = UUID()
         do {
-            let image = try rasterizer.render(pageAt: index, of: url, maxDimension: Self.importMaxDimension)
+            let image = try rasterizer.render(pageAt: index, of: url, maxDimension: recipe.captureQuality?.maxPixelDimension ?? Self.importMaxDimension)
+            if recipe.captureQuality != nil {
+                guard let pdf = PDFDocument(url: url), let page = pdf.page(at: index)
+                else { throw FlatlyCoreError.decodingFailed }
+                let source: Data
+                if pdf.pageCount == 1 {
+                    source = try Data(contentsOf: url, options: .mappedIfSafe)
+                } else {
+                    guard let pageData = page.dataRepresentation else { throw FlatlyCoreError.encodingFailed }
+                    source = pageData
+                }
+                try imageStore.write(source, for: id, kind: .source)
+            }
             try imageStore.write(try codec.jpegData(image, quality: 0.92), for: id, kind: .original)
             let size = try renderProcessed(pageID: id, original: image, recipe: recipe)
-            return PreparedPage(id: id, recipe: recipe, widthPx: size.width, heightPx: size.height, hasSource: false, quad: nil)
+            return PreparedPage(id: id, recipe: recipe, widthPx: size.width, heightPx: size.height,
+                                hasSource: recipe.captureQuality != nil, quad: nil)
         } catch {
             try? imageStore.delete(pageID: id)
             throw error
@@ -142,7 +160,7 @@ actor ScanProcessor {
     }
 
     /// Re-runs perspective correction on the stored `source` with a new quad. Pages that have no
-    /// source (camera scans, which VisionKit delivers already cropped) get one on first use: the
+    /// source (including older VisionKit scans) get one on first use: the
     /// current `original` is promoted to `source`, so edges can be refined repeatedly without
     /// compounding quality loss.
     #if hasAttribute(concurrent)
@@ -151,9 +169,7 @@ actor ScanProcessor {
     nonisolated func readjustCorners(pageID: UUID, quad: Quadrilateral, recipe: PageRenderRecipe) async throws -> (width: Int, height: Int) {
         try ensureSource(pageID: pageID)
         // A source promoted from `original` has no EXIF, so it falls back to the average edges.
-        let sourceData = try imageStore.read(for: pageID, kind: .source)
-        let source = try codec.decode(sourceData)
-        let original = try corrector.correct(source, to: quad, focalLength35mm: codec.focalLength35mm(of: sourceData))
+        let original = try correctedSource(pageID: pageID, quad: quad, recipe: recipe)
         // An edit of an existing page: never bring back the folder of a page deleted meanwhile.
         try imageStore.write(try codec.jpegData(original, quality: 0.92), for: pageID, kind: .original, createsPageFolder: false)
         return try renderProcessed(pageID: pageID, original: original, recipe: recipe)
@@ -166,7 +182,39 @@ actor ScanProcessor {
     #endif
     nonisolated func loadCornerAdjustSource(pageID: UUID, maxDimension: Int? = nil) async throws -> CGImage {
         try ensureSource(pageID: pageID)
-        return try codec.decode(try imageStore.read(for: pageID, kind: .source), maxDimension: maxDimension)
+        return try decodedSource(pageID: pageID, maxDimension: maxDimension).image
+    }
+
+    nonisolated private func sizedForScan(_ image: CGImage, recipe: PageRenderRecipe) throws -> CGImage {
+        guard let quality = recipe.captureQuality else { return image }
+        return try transforms.resized(image, maxDimension: quality.maxPixelDimension)
+    }
+
+    nonisolated private func decodedSource(pageID: UUID, maxDimension: Int?) throws -> (image: CGImage, focal: Double?) {
+        let url = imageStore.url(for: pageID, kind: .source)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let pdfHeader = Data("%PDF-".utf8)
+        if !data.starts(with: pdfHeader) {
+            do {
+                return (try codec.decode(data, maxDimension: maxDimension), codec.focalLength35mm(of: data))
+            } catch {
+                // Some readable PDFs have leading bytes before their header; only try Core
+                // Graphics when the leading block actually contains a PDF signature.
+                guard data.prefix(1024).range(of: pdfHeader) != nil else { throw error }
+            }
+        }
+        let limit = maxDimension ?? ScanQuality.detailed.maxPixelDimension
+        return (try rasterizer.render(pageAt: 0, of: url, maxDimension: limit), nil)
+    }
+
+    nonisolated private func correctedSource(pageID: UUID, quad: Quadrilateral, recipe: PageRenderRecipe) throws -> CGImage {
+        // The disk source stays intact. Full-frame economy scans decode only 1600 px, while a
+        // smaller document inside the photo can use a larger (bounded) source for correction.
+        let limit = recipe.captureQuality?.sourceDecodeLimit(pageArea: Double(quad.area))
+        let source = try decodedSource(pageID: pageID, maxDimension: limit)
+        if quad == .fullFrame { return try sizedForScan(source.image, recipe: recipe) }
+        return try corrector.correct(source.image, to: quad, focalLength35mm: source.focal,
+                                     maxDimension: recipe.captureQuality?.maxPixelDimension)
     }
 
     nonisolated private func ensureSource(pageID: UUID) throws {
@@ -191,14 +239,15 @@ actor ScanProcessor {
     #endif
     nonisolated func recognizeText(pageID: UUID) async throws -> OCRResult {
         let processed = try codec.decode(try imageStore.read(for: pageID, kind: .processed))
-        return try recognizer.recognize(processed)
+        return try TextRecognizer().recognize(processed)
     }
 
     #if hasAttribute(concurrent)
     @concurrent
     #endif
     nonisolated func loadImage(pageID: UUID, kind: PageImageStore.Kind, maxDimension: Int? = nil) async throws -> CGImage {
-        try codec.decode(try imageStore.read(for: pageID, kind: kind), maxDimension: maxDimension)
+        if kind == .source { return try decodedSource(pageID: pageID, maxDimension: maxDimension).image }
+        return try codec.decode(contentsOf: imageStore.url(for: pageID, kind: kind), maxDimension: maxDimension)
     }
 
     /// Previews a filter on a downsampled copy of the page (for the filter picker).
@@ -212,7 +261,7 @@ actor ScanProcessor {
 
     // MARK: Export
 
-    /// Writes a searchable PDF to a temporary file and returns its URL. Pages are loaded,
+    /// Writes a PDF to a temporary file, optionally embedding the supplied text and returns its URL. Pages are loaded,
     /// downsampled and written one at a time, so memory stays flat for long documents.
     /// A `password` encrypts the PDF (AES-128); it is used for this file only and never stored.
     /// Throws `CancellationError` (checked before every page) when the calling task is cancelled.
@@ -225,9 +274,10 @@ actor ScanProcessor {
         pageSize: PageSizeOption,
         compression: CompressionLevel,
         title: String,
-        password: String? = nil
+        password: String? = nil,
+        documentID: UUID? = nil
     ) async throws -> URL {
-        let directory = try Self.makeExportDirectory()
+        let directory = try Self.makeExportDirectory(for: documentID)
         let url = directory.appendingPathComponent(DocumentNaming.fileName(for: title, pathExtension: "pdf"))
         do {
             try PDFExporter().writePDF(
@@ -236,7 +286,7 @@ actor ScanProcessor {
             ) { index in
                 try Task.checkCancellation()
                 let id = pageIDs[index]
-                let image = try transforms.resized(try codec.decode(try imageStore.read(for: id, kind: .processed)), maxDimension: compression.maxPixelDimension)
+                let image = try codec.decode(contentsOf: imageStore.url(for: id, kind: .processed), maxDimension: compression.exportPixelLimit)
                 return ExportPage(image: image, ocr: ocr[id])
             }
         } catch {
@@ -247,21 +297,23 @@ actor ScanProcessor {
         return url
     }
 
-    /// Writes one JPEG per page to temporary files. Throws `CancellationError` (checked before
+    /// Writes one edited image per page to temporary files. Throws `CancellationError` (checked before
     /// every page) when the calling task is cancelled. On error or cancellation, nothing is left
     /// behind.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
-    nonisolated func exportJPEGs(pageIDs: [UUID], compression: CompressionLevel, title: String) async throws -> [URL] {
-        let directory = try Self.makeExportDirectory()
+    nonisolated func exportImages(pageIDs: [UUID], compression: CompressionLevel, asPNG: Bool, title: String, documentID: UUID? = nil) async throws -> [URL] {
+        let directory = try Self.makeExportDirectory(for: documentID)
         var urls: [URL] = []
         do {
             for (i, id) in pageIDs.enumerated() {
                 try Task.checkCancellation()
-                let image = try transforms.resized(try await loadImage(pageID: id, kind: .processed), maxDimension: compression.maxPixelDimension)
-                let data = try JPEGExporter().makeJPEG(image, compression: compression)
-                let name = DocumentNaming.fileName(for: title, suffix: pageIDs.count == 1 ? "" : " \(i + 1)", pathExtension: "jpg")
+                let source = imageStore.url(for: id, kind: .processed)
+                let image = try codec.decode(contentsOf: source, maxDimension: asPNG ? nil : compression.exportPixelLimit)
+                let data = asPNG ? try codec.pngData(image) : try JPEGExporter().makeJPEG(image, compression: compression)
+                let name = DocumentNaming.fileName(for: title, suffix: pageIDs.count == 1 ? "" : " \(i + 1)",
+                                                   pathExtension: asPNG ? "png" : "jpg")
                 let url = directory.appendingPathComponent(name)
                 try data.write(to: url, options: .atomic)
                 urls.append(url)
@@ -293,15 +345,29 @@ actor ScanProcessor {
     /// A new, empty folder for one export's files. Files keep the document's name, so exports of
     /// the same document would collide in a shared folder: a cancelled export that is still
     /// finishing could replace the file the share sheet is about to send.
-    static func makeExportDirectory() throws -> URL {
-        let directory = exportsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    static func makeExportDirectory(for documentID: UUID? = nil) throws -> URL {
+        let owner = documentID.map { $0.uuidString + "." } ?? ""
+        let directory = exportsRoot.appendingPathComponent(owner + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
 
-    /// Deletes previously exported temporary files.
+    /// At startup, clean up files left by the preceding app session.
     nonisolated static func cleanTemporaryExports() {
         try? FileManager.default.removeItem(at: exportsRoot)
+    }
+
+    /// A document deletion retires only that document's temporary exports. Another scene
+    /// can still be writing or handing a different document to Files or AirDrop.
+    nonisolated static func removeExports(for documentIDs: Set<UUID>) {
+        guard !documentIDs.isEmpty, let jobs = try? FileManager.default.contentsOfDirectory(
+            at: exportsRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
+        for job in jobs {
+            let parts = job.lastPathComponent.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2, let owner = UUID(uuidString: String(parts[0])),
+                  documentIDs.contains(owner), UUID(uuidString: String(parts[1])) != nil else { continue }
+            try? FileManager.default.removeItem(at: job)
+        }
     }
 
     /// Deletes the per-export folder(s) holding `urls` (one export's files). Only removes folders

@@ -17,7 +17,6 @@ struct TransferWorkspace: View {
     @State private var task: Task<Void, Never>?
     @State private var saveFiles: ExportedFiles?
     @State private var stagedFile: URL?
-    @State private var permitImageOnly = false
 
     private enum Operation { case localCopy, upload, list, download(WebDAVFile) }
 
@@ -36,6 +35,12 @@ struct TransferWorkspace: View {
             .disabled(task != nil)
 
             Section {
+                NavigationLink { PaperlessDesk(document: document) } label: {
+                    Label("投递到 Paperless-ngx", systemImage: "tray.and.arrow.up")
+                }
+            }
+
+            Section {
                 TextField("HTTPS 目录地址", text: $address)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 TextField("用户名（可选）", text: $account).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -49,7 +54,6 @@ struct TransferWorkspace: View {
 
             Section {
                 TextField("服务器文件名.pdf", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Toggle("允许文字识别失败的页以图片交付", isOn: $permitImageOnly)
                 Button("上传当前文档 PDF", systemImage: "arrow.up.doc") { run(.upload) }
                     .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
@@ -121,19 +125,11 @@ struct TransferWorkspace: View {
     }
 
     private func currentPDF() async throws -> URL {
-        let docID = document.id
-        let retryPages = document.orderedPages.filter { $0.ocr?.recognitionFailed == true }.map(\.id)
-        if !retryPages.isEmpty { await services.assembler.recognizePendingText(forPageIDs: retryPages) }
-        try Task.checkCancellation()
-        guard let request = try await ExportService.prepareRequest(documentID: docID, format: .pdf, pageSize: .a4, compression: .medium,
-                                                                  services: services, onRecognizing: { status = "正在完成文字识别…" }),
-              let current = services.store.document(id: docID), current.deletedAt == nil else {
+        guard let request = try await ExportService.prepareRequest(documentID: document.id, format: .pdf, pageSize: .a4,
+                                                                  compression: .medium, services: services) else {
             throw WebDAVError.invalid("没有可导出的页面。")
         }
-        if !permitImageOnly, let failed = current.orderedPages.first(where: { $0.ocr == nil || $0.ocr?.recognitionFailed == true }) {
-            throw WebDAVError.invalid("第 \(failed.index + 1) 页文字识别未成功。可重试，或允许该页以图片交付。")
-        }
-        guard let result = try await ExportService.export(request, processor: services.processor, cleanPrevious: false).first else {
+        guard let result = try await ExportService.export(request, services: services).first else {
             throw WebDAVError.invalid("生成 PDF 失败。")
         }
         return result

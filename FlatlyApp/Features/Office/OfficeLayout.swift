@@ -10,6 +10,14 @@ struct OfficePage: Sendable {
 }
 
 enum OfficeLayout {
+    /// Older saved tables can have rows of different lengths. The review grid needs an
+    /// addressable cell at every column, including an empty first row.
+    static func editableCells(_ rows: [[String]]) -> [[String]] {
+        let width = max(1, rows.map(\.count).max() ?? 1)
+        if rows.isEmpty { return [[""]] }
+        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+    }
+
     // Cluster observations by vertical overlap. A well-populated row supplies column anchors
     // so a missing middle entry does not pull later cells into the wrong column.
     static func cells(in lines: [OCRLine]) -> [[String]] {

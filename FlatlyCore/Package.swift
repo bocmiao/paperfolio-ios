@@ -9,9 +9,10 @@ let package = Package(
         .library(name: "FlatlyCore", targets: ["FlatlyCore"])
     ],
     targets: [
+        .target(name: "CQRCode", publicHeadersPath: "include"),
         .target(
             name: "FlatlyCore",
-            swiftSettings: [.enableUpcomingFeature("StrictConcurrency")]
+            dependencies: ["CQRCode"]
         ),
         .testTarget(
             name: "FlatlyCoreTests",

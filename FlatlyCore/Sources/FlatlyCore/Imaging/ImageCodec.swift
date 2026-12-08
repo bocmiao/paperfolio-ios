@@ -73,6 +73,21 @@ public struct ImageCodec: Sendable {
         try encode(image, type: "public.png", properties: [:])
     }
 
+    /// Single-image inputs retain their original bytes. Split multi-page TIFFs into independent,
+    /// full-resolution TIFF frames, so page deletion and backup don't duplicate an entire stack.
+    public func sourceFrameData(_ data: Data, index: Int) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              index >= 0, index < pageCount(source: source) else { throw FlatlyCoreError.decodingFailed }
+        guard pageCount(source: source) > 1 else { return data }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, "public.tiff" as CFString, 1, nil)
+        else { throw FlatlyCoreError.encodingFailed }
+        let properties: [CFString: Any] = [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFCompression: 5]]
+        CGImageDestinationAddImageFromSource(destination, source, index, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw FlatlyCoreError.encodingFailed }
+        return output as Data
+    }
+
     // MARK: - Private
 
     private func pageCount(source: CGImageSource) -> Int {

@@ -3,8 +3,9 @@ import PhotosUI
 import UniformTypeIdentifiers
 import FlatlyCore
 
-/// Picks photos (`.photos`) or files (`.files`: images or PDFs), detects the document, lets the
-/// user adjust the corners, and appends the pages to `targetDocument` (or a new document when nil).
+/// Picks photos or files and appends the pages to the target document. Reliable document edges
+/// are applied automatically unless the user chose to review every page. All other photos open
+/// the four-corner editor. The retained source permits later adjustment in the document.
 ///
 /// Picked PDFs are copied to a temporary folder and expanded into pages (`FileImportSelection`);
 /// their pages skip the corner review and are rasterized in the background in page order
@@ -13,8 +14,7 @@ import FlatlyCore
 ///
 /// The review itself is `StagedPageReview`: items are loaded and staged lazily (the next one is
 /// prefetched while the user adjusts the current one) so at most two review-size (≤ 2000 px,
-/// `ScanProcessor.reviewMaxDimension`) images are held in memory, and confirmed pages are corrected in the background one at a time. OCR starts after
-/// insertion and outlives the view.
+/// `ScanProcessor.reviewMaxDimension`) images are held in memory, and confirmed pages are corrected in the background one at a time.
 struct ImportFlowView: View {
     enum Source: Sendable { case photos, files }
 
@@ -23,6 +23,9 @@ struct ImportFlowView: View {
     let onFinished: (ScanDocument?) -> Void
 
     @Environment(AppServices.self) private var services
+    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @AppStorage("reviewEdgesAfterScan") private var reviewEveryPage = false
+    @State private var batchQuality: ScanQuality = .standard
 
     @State private var phase: ImportPhase = .picking
     @State private var items: [ImportItem] = []
@@ -73,6 +76,8 @@ struct ImportFlowView: View {
                 pageCount: items.count,
                 targetDocument: targetDocument,
                 cancelTitle: Text("Cancel Import?"),
+                scanQuality: batchQuality,
+                acceptsStagedDetection: !reviewEveryPage,
                 newDocumentTitle: selection?.suggestedTitle,
                 stage: { [items, processor = services.processor] index in
                     let item = items[index]
@@ -88,10 +93,10 @@ struct ImportFlowView: View {
                     return StagedPageReview.DetectedPage(id: staged.id, quad: staged.detection.quad)
                 },
                 needsReview: { [items] index in items[index].needsReview },
-                prepareUnreviewed: { [items, processor = services.processor] index in
+                prepareUnreviewed: { [items, batchQuality, processor = services.processor] index in
                     guard case .pdfPage(let url, let page, _) = items[index] else { throw ImportItemError.unreadable }
                     // `.original`: the color, grayscale and B&W filters would wash out digital pages.
-                    return try await processor.preparePDFPage(at: url, index: page, recipe: PageRenderRecipe(filter: .original))
+                    return try await processor.preparePDFPage(at: url, index: page, recipe: batchQuality.scanRecipe)
                 },
                 onComplete: { document, failed in complete(document: document, failedIndices: failed) },
                 onCancel: { finish(nil) }
@@ -115,12 +120,12 @@ struct ImportFlowView: View {
                 }
             )
         case .files:
-            // Fallback content behind the document picker (visible only if it was dismissed oddly).
             ContentUnavailableView {
                 Label("Import Files", systemImage: "doc.badge.plus")
             } description: {
                 Text("Choose images or PDFs to add as pages.")
             } actions: {
+                ScanQualityMenu(selection: $scanQuality)
                 Button {
                     isFileImporterPresented = true
                 } label: {
@@ -146,7 +151,6 @@ struct ImportFlowView: View {
                 },
                 onCancellation: { finish(nil) }
             )
-            .onAppear { isFileImporterPresented = true }
         }
     }
 
@@ -188,6 +192,7 @@ struct ImportFlowView: View {
     }
 
     private func start(_ picked: [ImportItem]) {
+        batchQuality = scanQuality
         // The sheet may have been dismissed while the files were being opened.
         guard !isFinished else { return }
         guard !picked.isEmpty else {

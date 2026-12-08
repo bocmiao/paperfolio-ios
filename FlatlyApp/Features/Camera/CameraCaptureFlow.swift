@@ -5,7 +5,7 @@ import FlatlyCore
 /// was found by segmentation on the full-resolution still are corrected directly; the others (or
 /// all of them with the "Review edges after scanning" setting) are reviewed in `StagedPageReview`
 /// (corner editor pre-filled with the detection, "Use All" for long batches) → `finishImport` →
-/// appended to `targetDocument` (or a new document), OCR in the background. Edges can still be
+/// appended to `targetDocument` (or a new document). Edges can still be
 /// adjusted later from the document.
 ///
 /// Photos are staged while the user keeps shooting (`CameraPageQueue`): the full photo becomes the
@@ -23,6 +23,8 @@ struct CameraCaptureFlow: View {
     @Environment(AppServices.self) private var services
     /// Settings → "Review edges after scanning": show every page in the corner editor.
     @AppStorage("reviewEdgesAfterScan") private var reviewEdgesAfterScan = false
+    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @State private var batchQuality: ScanQuality = .standard
     // Evaluated on every init of this view; CameraController.init is cheap (pipeline is lazy).
     @State private var controller = CameraController()
     @State private var pages = CameraPageQueue()
@@ -82,15 +84,20 @@ struct CameraCaptureFlow: View {
                     // A photo arriving after this point would never be reviewed: drop it.
                     controller.onPhoto = nil
                     controller.stop()
+                    batchQuality = scanQuality
                     phase = .reviewing(count: pages.count)
                 },
-                onDelete: { id in pages.remove(id, processor: services.processor) }
+                onDelete: { id in pages.remove(id, processor: services.processor) },
+                onAlbumError: { failed in
+                    alert = CaptureAlert(title: "相册导入", message: "有 \(failed) 张照片无法读取。已加入的页面仍保留在本批中。", result: nil)
+                }
             )
         case .reviewing(let count):
             StagedPageReview(
                 pageCount: count,
                 targetDocument: targetDocument,
                 cancelTitle: Text("Discard Scanned Pages?"),
+                scanQuality: batchQuality,
                 alwaysConfirmCancel: true,
                 stage: { [pages, processor = services.processor] index in
                     guard let page = await pages.page(at: index) else { throw CameraError.noPhotoData }
@@ -122,7 +129,7 @@ struct CameraCaptureFlow: View {
         guard !reviewEdgesAfterScan else { return nil }
         let pages = pages
         return { @MainActor index in
-            guard let page = await pages.page(at: index), page.detection.source == .segmentation else { return nil }
+            guard let page = await pages.page(at: index), page.detection.hasReliableEdges else { return nil }
             return StagedPageReview.DetectedPage(id: page.id, quad: page.detection.quad)
         }
     }

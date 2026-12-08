@@ -7,7 +7,7 @@ import FlatlyCore
 /// shooting.
 ///
 /// Each photo goes through `ScanProcessor.stageImport` (full photo stored as the page's `source`,
-/// document re-detected on the full-resolution still), one at a time so a burst of shots never
+/// document re-detected on a bounded preview of the still), one at a time so a burst of shots never
 /// decodes several 12 MP images at once. Per photo only the page id, its detection and a small
 /// (≤ 240 px) thumbnail are kept; the review reloads a downsampled copy when it shows the page.
 /// Photos can be removed while shooting (Undo, the "Scanned Pages" sheet).
@@ -47,15 +47,28 @@ final class CameraPageQueue {
     nonisolated private static let thumbnailDimension = 240
 
     /// Queues a photo for staging after the previously taken ones.
-    func add(_ photoData: Data, processor: ScanProcessor) {
+    func add(_ photoData: Data, processor: ScanProcessor, isCameraPhoto: Bool = true) {
         let shotID = UUID()
         let previous = lastTask
         shots.append(Shot(id: shotID))
         lastAddedID = shotID
+        // Release each compressed camera buffer as soon as its file is ready. A quick burst can
+        // otherwise retain every full photo until the one-at-a-time staging queue catches up.
+        let incoming = Task.detached(priority: .userInitiated) {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("scan-" + shotID.uuidString)
+            try photoData.write(to: url, options: .atomic)
+            return url
+        }
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> Page? in
             _ = await previous?.value
+            guard let url = try? await incoming.value else {
+                await self?.didStage(shotID: shotID, thumbnail: nil)
+                return nil
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
             // Only a thumbnail is made from the preview, so ask for a small one.
-            guard let staged = try? await processor.stageImport(imageData: photoData, previewMaxDimension: Self.thumbnailDimension * 2) else {
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                  let staged = try? await processor.stageImport(imageData: data, previewMaxDimension: Self.thumbnailDimension * 2) else {
                 await self?.didStage(shotID: shotID, thumbnail: nil)
                 return nil
             }
@@ -63,7 +76,7 @@ final class CameraPageQueue {
             #if DEBUG
             // The DEBUG demo feed's desk photo: use the sheet's known corners, as its live outline
             // does. The simulator's detector can take a desk plank for the page.
-            if DemoCameraFeed.isEnabled {
+            if isCameraPhoto && DemoCameraFeed.isEnabled {
                 detection = DetectedDocument(quad: DemoDeskPhoto.sheetQuad, confidence: 1, source: .segmentation)
             }
             #endif

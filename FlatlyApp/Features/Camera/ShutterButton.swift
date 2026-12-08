@@ -7,23 +7,23 @@ struct ShutterButton: View {
     let isEnabled: Bool
     let action: () -> Void
 
-    @ScaledMetric(relativeTo: .largeTitle) private var diameter: CGFloat = 72
+    @ScaledMetric(relativeTo: .largeTitle) private var scaledDiameter: CGFloat = 72
 
     var body: some View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .stroke(Color.white.opacity(0.9), lineWidth: 4)
+                    .stroke(Color.accentColor.opacity(0.8), lineWidth: 2)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.12), value: progress)
                 Circle()
-                    .fill(Color.white)
-                    .padding(8)
+                    .fill(Color.accentColor)
+                    .padding(6)
             }
-            .frame(width: diameter, height: diameter)
+            .frame(width: min(scaledDiameter, 88), height: min(scaledDiameter, 88))
             .contentShape(Circle())
         }
         .buttonStyle(.plain)

@@ -8,9 +8,7 @@ import FlatlyCore
 /// `targetDocument` (or creates a new document when nil). Calls `onFinished` with the resulting
 /// document, or nil when cancelled.
 ///
-/// Pages are rendered with the default filter from `@AppStorage("defaultFilter")` (a `ScanFilter`
-/// raw value, `.color` when unset). OCR is started afterwards in an unstructured task and keeps
-/// running after the sheet is dismissed.
+/// New scans keep their original tones and use the capture tier chosen before entering VisionKit.
 ///
 /// While pages are processed, Stop keeps the pages finished so far (the page in progress
 /// finishes) and drops the rest.
@@ -19,7 +17,9 @@ struct VisionKitCaptureFlow: View {
     let onFinished: (ScanDocument?) -> Void
 
     @Environment(AppServices.self) private var services
-    @AppStorage("defaultFilter") private var defaultFilterRaw: String = ScanFilter.color.rawValue
+    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @State private var batchQuality: ScanQuality = .standard
+    @State private var opensSystemCamera = false
     /// 1-based index of the page being processed and the page count; nil while capturing.
     @State private var progress: (current: Int, total: Int)?
     /// The batch being processed, so Stop can empty it. Holds only the queue, never the image array.
@@ -62,6 +62,21 @@ struct VisionKitCaptureFlow: View {
                 fraction: Double(progress.current - 1) / Double(max(progress.total, 1)),
                 onStop: progress.total > 1 && !isStopping ? { stopProcessing() } : nil
             )
+        } else if DocumentCameraView.isSupported && !opensSystemCamera {
+            ContentUnavailableView {
+                Label("系统文稿扫描", systemImage: "document.viewfinder")
+            } description: {
+                Text("本批页面使用同一清晰度。保存的来源图是系统相机已校正的页面。")
+            } actions: {
+                ScanQualityMenu(selection: $scanQuality)
+                Button("开始扫描") {
+                    batchQuality = scanQuality
+                    opensSystemCamera = true
+                }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("scan.openSystemCamera")
+                Button("取消") { finish(nil) }
+            }
         } else if DocumentCameraView.isSupported {
             DocumentCameraView(
                 onFinish: { images in process(images) },
@@ -85,7 +100,8 @@ struct VisionKitCaptureFlow: View {
         #if DEBUG
         guard SampleScanPage.isEnabled else { return nil }
         return {
-            if let image = SampleScanPage.make() { process([image]) }
+            batchQuality = scanQuality
+            if let image = SampleScanPage.make() { process(CapturedImageQueue(count: 1) { _ in image }) }
         }
         #else
         return nil
@@ -94,16 +110,14 @@ struct VisionKitCaptureFlow: View {
 
     // MARK: Processing
 
-    private func process(_ images: [CGImage]) {
-        guard !images.isEmpty else {
+    private func process(_ queue: CapturedImageQueue) {
+        guard queue.count > 0 else {
             finish(nil)
             return
         }
-        // The task below must capture only the queue, never `images`: see `CapturedImageQueue`.
-        let queue = CapturedImageQueue(images)
         activeQueue = queue
         let total = queue.count
-        let recipe = PageRenderRecipe(filter: ScanFilter(rawValue: defaultFilterRaw) ?? .color)
+        let recipe = batchQuality.scanRecipe
         let processor = services.processor
         let assembler = services.assembler
         let target = targetDocument
@@ -118,7 +132,7 @@ struct VisionKitCaptureFlow: View {
                 index += 1
                 progress = (index, total)
                 do {
-                    prepared.append(try await processor.preparePage(correctedImage: image, recipe: recipe))
+                    prepared.append(try await processor.preparePage(correctedImage: image.get(), recipe: recipe))
                 } catch {
                     failures += 1
                     lastError = error
@@ -128,12 +142,7 @@ struct VisionKitCaptureFlow: View {
             activeQueue = nil
             var document: ScanDocument?
             if !prepared.isEmpty {
-                let result = assembler.append(prepared, to: target)
-                document = result.document
-                let pages = result.pages
-                // Unstructured, utility priority: OCR keeps running after this sheet is dismissed
-                // without competing with the UI.
-                Task(priority: .utility) { @MainActor in await assembler.recognizePendingText(forPageIDs: pages.map(\.id)) }
+                document = assembler.append(prepared, to: target).document
             }
 
             if failures > 0 {

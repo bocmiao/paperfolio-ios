@@ -5,11 +5,10 @@ import FlatlyCore
 struct SettingsView: View {
     @Environment(AppLockManager.self) private var lock
     @Environment(\.dismiss) private var dismiss
-    /// Read by the scan/import flows to build the default `PageRenderRecipe`.
-    @AppStorage("defaultFilter") private var defaultFilter: ScanFilter = .color
+    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
     /// Read by `ScanCaptureSheet` to choose between Offscan's camera and Apple's scanner.
     @AppStorage("cameraMode") private var cameraMode: CameraMode = .flatly
-    /// Read by `CameraCaptureFlow`: show every page in the corner editor after scanning.
+    /// Always show the edge editor for our camera and imported images.
     @AppStorage("reviewEdgesAfterScan") private var reviewEdgesAfterScan = false
 
     @State private var lockToggle = false
@@ -81,25 +80,11 @@ struct SettingsView: View {
 
     private var scanningSection: some View {
         Section {
-            Picker("Default filter", selection: $defaultFilter) {
-                ForEach(ScanFilter.allCases, id: \.self) { filter in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(filter.displayName)
-                        Text(filter.summary)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .tag(filter)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .accessibilityIdentifier("settings.defaultFilterPicker")
+            ScanQualityMenu(selection: $scanQuality)
         } header: {
-            Text("Default filter")
+            Text("扫描清晰度")
         } footer: {
-            Text("Applied to new scans and imports. You can change it for each page later.")
+            Text("按最长边保留像素，小图保持原尺寸。拍摄、相册和文件导入共用这个选项。纸序相机保留原色，增强可在编辑时选择。")
         }
     }
 
@@ -123,22 +108,19 @@ struct SettingsView: View {
             .pickerStyle(.inline)
             .labelsHidden()
             .accessibilityIdentifier("settings.cameraModePicker")
-            // Only for Offscan's camera (Apple's scanner has its own review).
-            if cameraMode == .flatly {
-                Toggle("Review edges after scanning", isOn: $reviewEdgesAfterScan)
-                    .accessibilityIdentifier("settings.reviewEdgesToggle")
-            }
+            Toggle("逐页确认裁边", isOn: $reviewEdgesAfterScan)
+                .accessibilityIdentifier("settings.reviewEdgesToggle")
         } header: {
             Text("Advanced")
         } footer: {
-            if cameraMode == .flatly {
-                Text("When off, pages with a detected document are saved right away. You can still adjust a page's edges later.")
-            }
+            Text("关闭时，纸序相机和导入的图片会自动采用可靠边缘。其他图片仍逐页确认，保存后也可调整边缘。系统相机提供自己的裁边界面。")
         }
     }
 
     private var aboutSection: some View {
         Section {
+            LabeledContent("文字提取", value: "按需手动提取")
+                .accessibilityHint("拍摄、导入和导出图片 PDF 都不会启动文字提取。")
             LabeledContent("Version", value: versionString)
             NavigationLink("开源许可") { ScrollView { Text((try? String(contentsOf: Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") ?? URL(fileURLWithPath: "/"), encoding: .utf8)) ?? "Offscan · MIT · Copyright 2026 Bartosz Piech").font(.footnote).textSelection(.enabled).padding() }.navigationTitle("开源许可") }
         } header: {

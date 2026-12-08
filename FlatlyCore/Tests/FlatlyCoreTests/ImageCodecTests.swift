@@ -110,6 +110,19 @@ struct ImageCodecTests {
         #expect(codec.pageCount(try multiPageTIFF()) == 3)
     }
 
+    @Test func retainedInputPreservesSingleImageBytesAndSelectedTIFFFrame() throws {
+        let png = try codec.pngData(Synthetic.redCornerImage(width: 200, height: 80))
+        #expect(try codec.sourceFrameData(png, index: 0) == png)
+        let tiff = try multiPageTIFF()
+        let selected = try codec.sourceFrameData(tiff, index: 1)
+        #expect(codec.pageCount(selected) == 1)
+        let result = try codec.decode(selected)
+        let expected = try codec.decode(tiff, index: 1)
+        #expect(result.width == expected.width && result.height == expected.height)
+        #expect(Bitmap(result)[70, 4].isRed == Bitmap(expected)[70, 4].isRed)
+        #expect(throws: FlatlyCoreError.self) { try codec.sourceFrameData(tiff, index: 3) }
+    }
+
     @Test func decodesEachTIFFPage() throws {
         let tiff = try multiPageTIFF()
         let first = try codec.decode(tiff, index: 0)

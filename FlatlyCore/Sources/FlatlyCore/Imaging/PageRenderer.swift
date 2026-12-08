@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// original → crop → filter → rotate → signature.
+/// Original → crop → filter → manual adjustments → rotate → signature.
 public struct PageRenderer: Sendable {
     public init() {}
 
@@ -12,11 +12,30 @@ public struct PageRenderer: Sendable {
             image = try ImageTransforms().crop(image, to: cropRect)
         }
         image = try FilterEngine().apply(recipe.filter, to: image)
+        if recipe.adjustments != .none {
+            image = try adjusted(image, settings: recipe.adjustments)
+        }
         image = try ImageTransforms().rotate(image, by: recipe.rotation)
         if let signature = recipe.signature {
             image = try SignatureRenderer().composite(signature, onto: image)
         }
         return image
+    }
+
+    private func adjusted(_ image: CGImage, settings: PageAdjustments) throws -> CGImage {
+        let width = image.width, height = image.height
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: image.rgbOutputColorSpace, bitmapInfo: format), let data = ctx.data
+        else { throw FlatlyCoreError.processingFailed("无法创建图像调整画布") }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(rect)
+        ctx.draw(image, in: rect)
+        let pixels = UnsafeMutableBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: ctx.bytesPerRow * height)
+        try PaperAdjustmentRaster.apply(settings, pixels: pixels, width: width, height: height, rowBytes: ctx.bytesPerRow)
+        guard let result = ctx.makeImage() else { throw FlatlyCoreError.processingFailed("无法生成调整后的页面") }
+        return result
     }
 
     private static func isFullRect(_ rect: CGRect) -> Bool {

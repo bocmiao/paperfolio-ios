@@ -1,18 +1,14 @@
 import Foundation
 import FlatlyCore
 
-/// Builds a document's export files. Shared by `ExportSheet` and the one-tap "Share PDF" actions
-/// (`quickPDFShare`) so every path produces identical files.
-///
-/// `prepareRequest(documentID:…)` waits for pending text recognition (PDF only) and then snapshots
-/// what is needed from the main-actor models (`request(for:…)`); `export` then renders through
-/// `ScanProcessor` off the main actor and never touches SwiftData.
-///
-/// Only `ExportSheet` passes a PDF password; the one-tap Share PDF and batch exports never do.
+/// Image-based exports use only the selected page images. Searchable PDF is an explicit option.
 @MainActor
 enum ExportService {
     /// Everything needed to export a document, detached from its model objects.
     struct Request: Sendable {
+        let documentID: UUID
+        let versions: [UUID: Int]
+        let sourceOrder: [UUID]
         let pageIDs: [UUID]
         let ocr: [UUID: OCRResult]
         let title: String
@@ -23,73 +19,61 @@ enum ExportService {
         let password: String?
     }
 
-    /// Snapshots the request for `documentID`. For a PDF it first recognises the text of any page
-    /// still pending (e.g. a scan made seconds ago), so the text layer is complete; `onRecognizing`
-    /// is called before that wait so the caller can say so in its progress overlay. Returns nil
-    /// when the document is gone or has no pages. Throws `CancellationError` if cancelled meanwhile.
-    /// `password` (PDF only, ignored for JPG) encrypts the exported PDF.
     static func prepareRequest(
         documentID: UUID,
         format: ExportFormat,
         pageSize: PageSizeOption,
         compression: CompressionLevel,
         password: String? = nil,
+        textMode: PDFTextLayerMode = .imageOnly,
+        pageRange: String = "",
         services: AppServices,
-        onRecognizing: () -> Void
+        onRecognizing: () -> Void = {}
     ) async throws -> Request? {
         guard let document = services.store.document(id: documentID), !document.pages.isEmpty else { return nil }
-        if format == .pdf {
-            let pending = document.orderedPages.filter { $0.ocr == nil || $0.ocr?.recognitionFailed == true }.map(\.id)
+        let mode: PDFTextLayerMode = format == .pdf ? textMode : .imageOnly
+        let originalPages = document.orderedPages
+        let sourceOrder = originalPages.map(\.id)
+        let selection = try PDFPageSelection.parse(pageRange, pages: originalPages.count)
+        let ids = selection.map { originalPages[$0].id }
+        if mode == .searchable {
+            let pending = selection.filter { mode.requiresExtraction(originalPages[$0].ocr) }.map { originalPages[$0].id }
             if !pending.isEmpty {
                 onRecognizing()
-                // Backwards: the scan's own OCR works forwards, so the two meet in the middle.
-                await services.assembler.recognizePendingText(forPageIDs: pending.reversed())
-                try Task.checkCancellation()
+                await services.assembler.recognizePendingText(forPageIDs: pending)
             }
         }
-        // Re-resolve after the await: never hold a model object across background work.
+        try Task.checkCancellation()
         guard let current = services.store.document(id: documentID), !current.pages.isEmpty else { return nil }
-        if format == .pdf, current.orderedPages.contains(where: {
-            $0.ocr == nil || $0.ocr?.recognitionFailed == true || services.assembler.isRendering(pageID: $0.id)
-        }) {
-            throw FlatlyCoreError.processingFailed("有页面未完成识别，请在文字校对中检查或重试。")
+        let latestPages = current.orderedPages
+        guard latestPages.map(\.id) == sourceOrder else {
+            throw FlatlyCoreError.processingFailed("页序已改变，请核对页码后重新导出。")
         }
-        return request(for: current, format: format, pageSize: pageSize, compression: compression, password: password)
-    }
-
-    static func request(
-        for document: ScanDocument,
-        format: ExportFormat,
-        pageSize: PageSizeOption,
-        compression: CompressionLevel,
-        password: String? = nil
-    ) -> Request {
-        let pages = document.orderedPages
-        var ocr: [UUID: OCRResult] = [:]
-        for page in pages {
-            if let result = page.ocr { ocr[page.id] = result }
+        let pages = selection.map { latestPages[$0] }
+        guard !pages.contains(where: { services.assembler.isRendering(pageID: $0.id) }) else {
+            throw FlatlyCoreError.processingFailed("扫描页正在更新，请稍后再导出。")
+        }
+        var text: [UUID: OCRResult] = [:]
+        if mode == .searchable {
+            for page in pages {
+                guard let result = mode.embeddedText(page.ocr) else {
+                    throw FlatlyCoreError.processingFailed("第 \(page.index + 1) 页文字提取未完成。可以重试，或关闭「可搜索 PDF」直接导出图片。")
+                }
+                text[page.id] = result
+            }
         }
         return Request(
-            pageIDs: pages.map(\.id),
-            ocr: ocr,
-            title: document.title,
-            format: format,
-            pageSize: pageSize,
-            compression: compression,
-            password: format == .pdf ? password : nil
+            documentID: documentID,
+            versions: Dictionary(uniqueKeysWithValues: ids.map { ($0, services.assembler.imageVersion(pageID: $0)) }),
+            sourceOrder: sourceOrder, pageIDs: ids, ocr: text, title: current.title, format: format, pageSize: pageSize,
+            compression: compression, password: format == .pdf ? password : nil
         )
     }
 
-    /// Removes earlier temporary exports (unless `cleanPrevious` is false: a batch passes false
-    /// after its first export, so the earlier documents' files survive) and writes the new
-    /// file(s). Throws `CancellationError` when the calling task was cancelled meanwhile (the new
-    /// files are then deleted too).
-    ///
-    /// Temporary exports are removed at the next export, after Save to Files completes, when a
-    /// document is deleted, and at launch. Files handed to the share sheet are kept until then:
-    /// AirDrop (which can continue after the sheet closes) and Copy may still read them.
-    static func export(_ request: Request, processor: ScanProcessor, cleanPrevious: Bool = true) async throws -> [URL] {
-        if cleanPrevious { ScanProcessor.cleanTemporaryExports() }
+    /// Each export owns its directory. Completed share jobs may still be read by AirDrop or
+    /// Files after the share sheet closes. Failed and cancelled jobs remove only their own files.
+    static func export(_ request: Request, services: AppServices) async throws -> [URL] {
+        let processor = services.processor
         let urls: [URL]
         switch request.format {
         case .pdf:
@@ -99,21 +83,32 @@ enum ExportService {
                 pageSize: request.pageSize,
                 compression: request.compression,
                 title: request.title,
-                password: request.password
+                password: request.password,
+                documentID: request.documentID
             )]
-        case .jpg:
-            urls = try await processor.exportJPEGs(pageIDs: request.pageIDs, compression: request.compression, title: request.title)
+        case .jpg, .png:
+            urls = try await processor.exportImages(pageIDs: request.pageIDs, compression: request.compression,
+                                                    asPNG: request.format == .png, title: request.title, documentID: request.documentID)
         }
         if Task.isCancelled {
             ScanProcessor.removeTemporaryExport(urls)
             throw CancellationError()
         }
+        guard let latest = services.store.document(id: request.documentID), latest.orderedPages.map(\.id) == request.sourceOrder,
+              latest.orderedPages.allSatisfy({ page in
+                  guard let version = request.versions[page.id] else { return true }
+                  return !services.assembler.isRendering(pageID: page.id)
+                      && services.assembler.imageVersion(pageID: page.id) == version
+                      && (request.ocr[page.id] == nil || page.ocr == request.ocr[page.id])
+              }) else {
+            ScanProcessor.removeTemporaryExport(urls)
+            throw FlatlyCoreError.processingFailed("页面在导出期间已发生变化，请重新导出。")
+        }
         return urls
     }
 
-    /// Deletes every temporary export in the background, e.g. after a document is deleted, so no
-    /// exported copy of it outlives it.
-    static func discardTemporaryFiles() {
-        Task.detached(priority: .utility) { ScanProcessor.cleanTemporaryExports() }
+    static func discardTemporaryFiles(for documentIDs: [UUID]) {
+        let ids = Set(documentIDs)
+        Task.detached(priority: .utility) { ScanProcessor.removeExports(for: ids) }
     }
 }

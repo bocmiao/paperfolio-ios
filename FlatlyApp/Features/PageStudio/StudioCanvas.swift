@@ -6,8 +6,10 @@ struct StudioCanvas: View {
     let mode: StudioMode
     let seam: Double
     let showSeam: Bool
+    let rightFirst: Bool
     let regions: [CGRect]
     let before: Bool
+    let moveSeam: (Double) -> Void
     let addRegion: (CGRect) -> Void
     @State private var draft: CGRect?
 
@@ -21,9 +23,29 @@ struct StudioCanvas: View {
                     .frame(width: size.width, height: size.height)
                 if !before {
                     if mode == .book && showSeam {
-                        Rectangle().fill(.orange)
-                            .frame(width: 3, height: size.height)
-                            .offset(x: size.width * CGFloat(seam) - 1.5)
+                        HStack {
+                            orderMarker(rightFirst ? 2 : 1)
+                            Spacer()
+                            orderMarker(rightFirst ? 1 : 2)
+                        }
+                        .padding(5)
+                        .frame(width: size.width, height: size.height, alignment: .bottom)
+                        .allowsHitTesting(false)
+                        ZStack {
+                            Rectangle().fill(.orange).frame(width: 2)
+                            Image(systemName: "arrow.left.and.right")
+                                .font(.caption.bold()).foregroundStyle(.black)
+                                .padding(6).background(.orange, in: Capsule())
+                        }
+                        .frame(width: 44, height: size.height)
+                        .contentShape(Rectangle())
+                        .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("studio.bookPage"))
+                            .onChanged { value in
+                                guard size.width > 0 else { return }
+                                moveSeam(Double(min(0.9, max(0.1, value.location.x / size.width))))
+                            })
+                        .position(x: size.width * CGFloat(seam), y: size.height / 2)
+                        .accessibilityHidden(true) // The labelled slider exposes the same position.
                     }
                     if mode == .worksheet || mode == .redact {
                         ForEach(Array(regions.enumerated()), id: \.offset) { _, region in
@@ -47,9 +69,16 @@ struct StudioCanvas: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .coordinateSpace(name: "studio.bookPage")
             .clipped()
             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
         }
+    }
+
+    private func orderMarker(_ number: Int) -> some View {
+        Text(verbatim: String(number)).font(.caption2.bold()).monospacedDigit()
+            .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.black.opacity(0.78), in: Capsule()).accessibilityHidden(true)
     }
 
     private func mark(_ rect: CGRect, size: CGSize) -> some View {

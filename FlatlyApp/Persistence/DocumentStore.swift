@@ -106,34 +106,16 @@ final class DocumentStore {
         search.firstMatch(in: document, query: query)
     }
 
-    /// Page ids for startup maintenance: `known` holds every page row in the store (also pages
-    /// whose document link is missing, so their images are never swept), `pending` the pages of
-    /// documents whose text is still pending (`ocrData == nil`), in library order (most recently
-    /// modified document first, then page order).
-    ///
-    /// Read on a short-lived background context, so the main actor never faults in every page and
-    /// its OCR JSON at launch. Nil when the fetch fails, so callers never mistake an unreadable
-    /// library for an empty one (the orphan sweep must then be skipped).
-    func pageMaintenanceSnapshot() async -> (known: Set<UUID>, pending: [UUID])? {
+    /// Every saved page ID, including orphans without an owning document. A failed fetch
+    /// skips the sweep so an inaccessible library cannot look like an empty one.
+    func pageMaintenanceSnapshot() async -> Set<UUID>? {
         let container = self.container
-        return await Task.detached(priority: .utility) { () -> (known: Set<UUID>, pending: [UUID])? in
+        return await Task.detached(priority: .utility) { () -> Set<UUID>? in
             let context = ModelContext(container)
             var descriptor = FetchDescriptor<ScanPage>()
-            descriptor.relationshipKeyPathsForPrefetching = [\.document]
+            descriptor.propertiesToFetch = [\.id]
             guard let pages = try? context.fetch(descriptor) else { return nil }
-            var known = Set<UUID>()
-            var pending: [(modifiedAt: Date, documentID: String, index: Int, id: UUID)] = []
-            for page in pages {
-                known.insert(page.id)
-                guard let document = page.document, page.ocrData == nil else { continue }
-                pending.append((document.modifiedAt, document.id.uuidString, page.index, page.id))
-            }
-            pending.sort { a, b in
-                if a.modifiedAt != b.modifiedAt { return a.modifiedAt > b.modifiedAt }
-                if a.documentID != b.documentID { return a.documentID < b.documentID }
-                return a.index < b.index
-            }
-            return (known, pending.map(\.id))
+            return Set(pages.map(\.id))
         }.value
     }
 
@@ -150,6 +132,24 @@ final class DocumentStore {
         context.insert(doc)
         save(refetch: true, alertAgain: true)
         return doc
+    }
+
+    var libraryTags: [String] {
+        DocumentTags.unique(documents.flatMap(\.tags)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func toggleFavorite(_ document: ScanDocument) {
+        document.favoriteFlag = document.isFavorite ? nil : true
+        touch(document)
+        save()
+    }
+
+    func setTags(_ tags: [String], on document: ScanDocument) {
+        let updated = DocumentTags.unique(tags)
+        guard document.tags != updated else { return }
+        document.tags = updated
+        touch(document)
+        save()
     }
 
     func rename(_ document: ScanDocument, to title: String) {
@@ -191,6 +191,8 @@ final class DocumentStore {
             }
         }
         for (i, page) in ordered.enumerated() { page.index = i }
+        if sources.contains(where: \.isFavorite) { target.favoriteFlag = true }
+        target.tags = DocumentTags.unique(target.tags + sources.flatMap(\.tags))
         target.ocrText = ordered.map(\.ocrText).joined(separator: "\n")
         touch(target)
         // Save the re-parenting before deleting anything: deleting a source whose pages aren't
@@ -327,11 +329,34 @@ final class DocumentStore {
         save()
     }
 
-    func updateRecipe(_ page: ScanPage, recipe: PageRenderRecipe, widthPx: Int, heightPx: Int) {
+    /// Persist removal of the old text before the renderer can replace the processed image.
+    /// A process exit between the file write and recipe save must not resurrect stale OCR.
+    func invalidateTextForImageChange(_ page: ScanPage) throws {
+        guard page.ocrData != nil || !page.ocrText.isEmpty else { return }
+        let data = page.ocrData, plain = page.ocrText
+        page.ocr = nil
+        if let document = page.document { rebuildText(document) }
+        guard save() else {
+            page.ocrData = data
+            page.ocrText = plain
+            if let document = page.document { rebuildText(document) }
+            throw FlatlyCoreError.processingFailed("未能保存文字层的变更，请重试后再编辑图片。")
+        }
+    }
+
+    func updateRecipe(_ page: ScanPage, recipe: PageRenderRecipe, widthPx: Int, heightPx: Int, quad: Quadrilateral? = nil) {
         page.recipe = recipe
         page.widthPx = widthPx
         page.heightPx = heightPx
-        if let document = page.document { touch(document) }
+        if let quad {
+            page.detectedQuad = quad
+            page.hasSource = true
+        }
+        page.ocr = nil
+        if let document = page.document {
+            rebuildText(document)
+            touch(document)
+        }
         save()
     }
 
@@ -341,24 +366,6 @@ final class DocumentStore {
             rebuildText(document)
             touch(document)
         }
-        save()
-    }
-
-    /// Marks the page's text as pending (e.g. after a re-render) so stale text is never exported
-    /// and the "recognizing" indicator shows until `updateOCR` is called again.
-    func clearOCR(_ page: ScanPage) {
-        page.ocr = nil
-        if let document = page.document {
-            rebuildText(document)
-        }
-        save()
-    }
-
-    /// Records the quad used for the current `original`; the page now has a `source` on disk.
-    func updateQuad(_ page: ScanPage, quad: Quadrilateral) {
-        page.detectedQuad = quad
-        page.hasSource = true
-        if let document = page.document { touch(document) }
         save()
     }
 

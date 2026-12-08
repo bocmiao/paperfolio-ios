@@ -12,13 +12,11 @@ public struct DeliveryOutput: Sendable {
 public enum DeliveryPDF {
     private static let a4 = CGSize(width: 595.276, height: 841.89)
 
-    /// Each body page goes through the app's normal searchable PDF exporter. PDFKit then inserts
-    /// vector cover pages and attaches destinations without rasterizing the body or its text layer.
+    /// Body pages contain images only. PDFKit adds a vector table of contents with links.
     public static func write(
         draft: DeliveryDraft,
         documentTitle: String,
         images: [UUID: URL],
-        ocr: [UUID: OCRResult],
         directory: URL
     ) throws -> DeliveryOutput {
         let plan = try draft.plan(available: Set(images.keys))
@@ -51,7 +49,7 @@ public enum DeliveryPDF {
             let parts = try sheet.pages.map { id -> ExportPage in
                 guard let url = images[id] else { throw DeliveryError.invalid("未找到材料页面。") }
                 let image = try codec.decode(contentsOf: url, maxDimension: quality.maxPixelDimension)
-                return ExportPage(image: image, ocr: ocr[id])
+                return ExportPage(image: image, ocr: nil)
             }
             if sheet.layout == .identityCard {
                 return try cardPage(parts, longestSide: quality.maxPixelDimension, watermark: watermark)
@@ -64,7 +62,7 @@ public enum DeliveryPDF {
             canvas.draw(part.image, in: bounds)
             mark(watermark, in: bounds, on: canvas)
             guard let image = canvas.makeImage() else { throw DeliveryError.invalid("无法生成带水印的图片。") }
-            return ExportPage(image: image, ocr: part.ocr)
+            return ExportPage(image: image, ocr: nil)
         }
         try Task.checkCancellation()
         let covers = try makeCovers(plan: plan, title: documentTitle)
@@ -171,12 +169,11 @@ public enum DeliveryPDF {
     }
 
     /// A crop already flush with an ID-1 card is required. The physical card box is prescribed
-    /// in millimetres on A4; canvas coordinates and OCR boxes are both bottom-left based.
+    /// in millimetres on A4; canvas coordinates are bottom-left based.
     private static func cardPage(_ parts: [ExportPage], longestSide: Int, watermark: String) throws -> ExportPage {
         let height = CGFloat(longestSide)
         let width = (height * 210 / 297).rounded()
         let canvas = try bitmap(CGSize(width: width, height: height))
-        var lines: [OCRLine] = []
         for (i, part) in parts.enumerated() {
             let ratio = CGFloat(part.image.width) / CGFloat(part.image.height)
             let landscape = ratio >= 1
@@ -190,18 +187,12 @@ public enum DeliveryPDF {
             let rect = CGRect(x: (width - w) / 2, y: centerY - h / 2, width: w, height: h)
             canvas.draw(part.image, in: rect)
             if !watermark.isEmpty { mark(watermark, in: rect, on: canvas) }
-            for var line in part.ocr?.lines ?? [] {
-                let box = line.boundingBox
-                line.boundingBox = CGRect(x: (rect.minX + box.minX * w) / width, y: (rect.minY + box.minY * h) / height,
-                                          width: box.width * w / width, height: box.height * h / height)
-                lines.append(line)
-            }
         }
         guard let image = canvas.makeImage() else { throw DeliveryError.invalid("证件排版失败。") }
-        return ExportPage(image: image, ocr: OCRResult(lines: lines))
+        return ExportPage(image: image, ocr: nil)
     }
 
-    /// Burn the purpose into the pixels. Standard searchable OCR remains on the visible material.
+    /// Burn the purpose into the pixels. The mark becomes part of the visible image.
     private static func mark(_ value: String, in rect: CGRect, on canvas: CGContext) {
         canvas.saveGState()
         defer { canvas.restoreGState() }

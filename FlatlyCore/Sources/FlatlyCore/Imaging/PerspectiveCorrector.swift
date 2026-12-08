@@ -16,8 +16,10 @@ public struct PerspectiveCorrector: Sendable {
     /// - Returns: the corrected image. Without a focal length its size follows the quad's average
     ///   edge lengths in pixels; with one, the longer of those is kept and the other side follows
     ///   the recovered aspect ratio (no side is smaller than without it).
-    public func correct(_ image: CGImage, to quad: Quadrilateral, focalLength35mm: Double? = nil) throws -> CGImage {
+    public func correct(_ image: CGImage, to quad: Quadrilateral, focalLength35mm: Double? = nil,
+                        maxDimension: Int? = nil) throws -> CGImage {
         guard quad.isConvex, quad.area > 0 else { throw FlatlyCoreError.invalidQuadrilateral }
+        if let maxDimension, maxDimension <= 0 { throw FlatlyCoreError.invalidImage }
         let size = CGSize(width: image.width, height: image.height)
         // Normalised bottom-left origin × pixel size = CIImage pixel space (also bottom-left).
         let px = quad.scaled(to: size)
@@ -38,8 +40,13 @@ public struct PerspectiveCorrector: Sendable {
 
         // Scale to the size of the flattened sheet.
         let target = Self.targetSize(for: px, imageSize: size, focalLength35mm: focalLength35mm)
-        let targetWidth = target.width, targetHeight = target.height
-        guard targetWidth >= 1, targetHeight >= 1 else { throw FlatlyCoreError.invalidQuadrilateral }
+        guard target.width >= 1, target.height >= 1 else { throw FlatlyCoreError.invalidQuadrilateral }
+        // Apply the final scan size before materializing the CI image. Rendering at the full
+        // source width only to allocate a second, smaller bitmap wastes memory on large photos.
+        let longEdge = max(target.width, target.height)
+        let scale = maxDimension.map { min(1, CGFloat($0) / longEdge) } ?? 1
+        let targetWidth = max(1, (target.width * scale).rounded())
+        let targetHeight = max(1, (target.height * scale).rounded())
 
         var extent = output.extent
         guard !extent.isInfinite, !extent.isEmpty else {
@@ -47,7 +54,8 @@ public struct PerspectiveCorrector: Sendable {
         }
         output = output.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
         let sx = targetWidth / extent.width, sy = targetHeight / extent.height
-        if abs(sx - 1) > 0.01 || abs(sy - 1) > 0.01 {
+        let tolerance: CGFloat = maxDimension == nil ? 0.01 : 0
+        if abs(sx - 1) > tolerance || abs(sy - 1) > tolerance {
             output = output.clampedToExtent()
                 .transformed(by: CGAffineTransform(scaleX: sx, y: sy), highQualityDownsample: true)
         }
