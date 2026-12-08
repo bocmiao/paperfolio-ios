@@ -15,7 +15,7 @@ struct DeliveryPDFTests {
         for i in ids.indices {
             let image = SyntheticImages.solid(width: 856, height: 540, gray: [0.4, 0.2, 0.5][i])
             let url = root.appendingPathComponent("\(i).jpg")
-            try ImageCodec().jpegData(image).write(to: url)
+            try ImageCodec().jpegData(image, quality: 0.9).write(to: url)
             images[ids[i]] = url
         }
         let draft = DeliveryDraft(items: [

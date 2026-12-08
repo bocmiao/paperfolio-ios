@@ -81,7 +81,10 @@ platform :ios do
       api_key: key, ipa: ipa, skip_waiting_for_build_processing: true, skip_submission: true
     )
     build = wait_for_exact_build(app, number)
-    group = group_for(app) || app.create_beta_group(group_name: ENV.fetch("INTERNAL_GROUP"), is_internal_group: true, public_link_enabled: false)
+    group = group_for(app) || app.create_beta_group(
+      group_name: ENV.fetch("INTERNAL_GROUP"), is_internal_group: true,
+      public_link_enabled: false, has_access_to_all_builds: false
+    )
     UI.user_error!("Unable to resolve the requested internal group") unless group && group.is_internal_group
     present = -> { group.fetch_builds.any? { |member| member.id == build.id } }
     unless present.call

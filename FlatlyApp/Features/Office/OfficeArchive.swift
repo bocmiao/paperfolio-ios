@@ -15,10 +15,14 @@ struct OfficeArchive {
     private var body = Data()
     private var directory = Data()
     private var count = 0
-    private static let crcTable = (0..<256).map { index in
-        (0..<8).reduce(UInt32(index)) { crc, _ in
-            crc & 1 == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320
+    private static let crcTable: [UInt32] = (0..<256).map { index -> UInt32 in
+        var crc = UInt32(index)
+        for _ in 0..<8 {
+            let lowBitSet = (crc & 1) != 0
+            crc >>= 1
+            if lowBitSet { crc ^= 0xEDB88320 }
         }
+        return crc
     }
 
     mutating func add(_ path: String, xml: String) throws {
@@ -26,7 +30,12 @@ struct OfficeArchive {
         let name = Data(path.utf8)
         guard let size = UInt32(exactly: content.count), let offset = UInt32(exactly: body.count),
               let nameLength = UInt16(exactly: name.count), count < Int(UInt16.max) else { throw OfficeWriteError.sizeLimit }
-        let crc = ~content.reduce(UInt32.max) { ($0 >> 8) ^ Self.crcTable[Int(($0 ^ UInt32($1)) & 0xff)] }
+        var checksum = UInt32.max
+        for byte in content {
+            let index = Int(UInt8(truncatingIfNeeded: checksum) ^ byte)
+            checksum = (checksum >> 8) ^ Self.crcTable[index]
+        }
+        let crc = ~checksum
         var header = Data()
         header.word(20); header.word(0); header.word(0)
         header.word(0); header.word(33) // 1980-01-01, valid DOS date
