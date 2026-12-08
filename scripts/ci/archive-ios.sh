@@ -21,6 +21,10 @@ with open(sys.argv[1], "wb") as f:
     }, f)
 PY
 xcodegen generate --spec project.archive.yml
+# XcodeGen rewrites schemes while applying the signing-only overlay. Archive with the tested one.
+scheme="Paperfolio.xcodeproj/xcshareddata/xcschemes/FlatlyApp.xcscheme"
+install -m 644 "$RUNNER_TEMP/FlatlyApp-tested.xcscheme" "$scheme"
+echo "d9ecc8777736dee5569d536778e41e0cb96c8d67658a793868d640ca9f0d00d1  $scheme" | shasum -a 256 -c -
 xcodebuild archive -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Release \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$RUNNER_TEMP/device" -archivePath "$archive" \

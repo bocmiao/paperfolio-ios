@@ -74,7 +74,7 @@ jobs:
           cat "$RUNNER_TEMP/test-evidence.json" >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/ci/signing.py metadata
 
-      - name: Match Xcode, iPhone SDK, generated project and schemes
+      - name: Match Xcode, iPhone SDK and project, then stage the tested archive scheme
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -87,7 +87,8 @@ jobs:
           if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
           bash scripts/generate-project.sh
           python3 scripts/ci/verify-apple-evidence.py --repo . --target "$GITHUB_SHA" \
-            --artifact "$RUNNER_TEMP/tested-apple.zip" --generated-project Paperfolio.xcodeproj
+            --artifact "$RUNNER_TEMP/tested-apple.zip" --generated-project Paperfolio.xcodeproj \
+            --stage-archive-scheme "$RUNNER_TEMP/FlatlyApp-tested.xcscheme"
 
       - name: Check the encrypted artifact recipient
         env:

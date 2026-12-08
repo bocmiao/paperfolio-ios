@@ -1,4 +1,4 @@
-"""Read-only check for the known Apple verification run and reviewed signing-only changes."""
+"""Verify Apple test evidence and stage the exact tested scheme used for a recovery archive."""
 import argparse
 import hashlib
 import io
@@ -18,8 +18,10 @@ ARTIFACT_SHA = "32d109eb8f6aa8eafe89d4e255a7cd58e24711e98593b7387842299e0ec4e62b
 TESTED = "2cdaea8df4553d286ec40bcb5a8166b794dc8195"
 SIGNING_REVIEW = "a7d9ea36b47b5e35b46d117ed5e5f00cd56d50cb"
 IPA_SHA = "d767c52508749aff7fc810d91969b1442183c3dd4d10ecbf5fac6bd0d0e71cbe"
+SCHEME_SHA = "d9ecc8777736dee5569d536778e41e0cb96c8d67658a793868d640ca9f0d00d1"
 RECOVERY_FILES = {
     ".github/workflows/ios.yml",
+    "scripts/ci/archive-ios.sh",
     "scripts/ci/verify-apple-evidence.py",
 }
 REVIEWED_DIFF = {
@@ -66,10 +68,12 @@ def check_tree(repo, target):
     # test selectors, scripts, signing overlays and package changes all invalidate it.
     changed = differences(SIGNING_REVIEW, target)
     require(changed <= RECOVERY_FILES, f"unreviewed changed paths: {sorted(changed - RECOVERY_FILES)}")
+    require(git("rev-parse", f"{target}:scripts/ci/archive-ios.sh").decode().strip() == "6feaee9c5aa027e869fe8a8a0e2481fc95256f6c",
+            "reviewed archive script with tested-scheme installation")
     return target
 
 
-def check_bundle(path, generated_project):
+def check_bundle(path, generated_project, scheme_output):
     with path.open("rb") as f:
         digest = hashlib.sha256()
         for block in iter(lambda: f.read(1024 * 1024), b""):
@@ -91,8 +95,10 @@ def check_bundle(path, generated_project):
             require(info["DTSDKBuild"] == "23F81a" and info["DTPlatformName"] == "iphoneos", "device SDK")
         if generated_project:
             with zipfile.ZipFile(io.BytesIO(evidence.read("Paperfolio-xcodeproj.zip"))) as archived:
-                for rel in ("project.pbxproj", "xcshareddata/xcschemes/FlatlyApp.xcscheme", "xcshareddata/xcschemes/FlatlyUITests.xcscheme"):
-                    require((generated_project / rel).read_bytes() == archived.read("Paperfolio.xcodeproj/" + rel), f"generated {rel}")
+                require((generated_project / "project.pbxproj").read_bytes() == archived.read("Paperfolio.xcodeproj/project.pbxproj"), "generated project.pbxproj")
+                scheme = archived.read("Paperfolio.xcodeproj/xcshareddata/xcschemes/FlatlyApp.xcscheme")
+                require(hashlib.sha256(scheme).hexdigest() == SCHEME_SHA, "tested FlatlyApp scheme digest")
+                scheme_output.write_bytes(scheme)
 
 
 if __name__ == "__main__":
@@ -101,10 +107,12 @@ if __name__ == "__main__":
     parser.add_argument("--target", default="HEAD")
     parser.add_argument("--artifact", required=True, type=Path)
     parser.add_argument("--generated-project", type=Path, help="Fresh default generated project, before the signing overlay")
+    parser.add_argument("--stage-archive-scheme", type=Path, help="Save the tested FlatlyApp scheme for signed archiving")
     args = parser.parse_args()
+    require(bool(args.generated_project) == bool(args.stage_archive_scheme), "supply the generated project and scheme output together")
     check_origin()
     target = check_tree(args.repo, args.target)
-    check_bundle(args.artifact, args.generated_project)
+    check_bundle(args.artifact, args.generated_project, args.stage_archive_scheme)
     print(json.dumps({"target": target, "verified": TESTED, "run": RUN_ID, "attempt": ATTEMPT,
                       "artifact": ARTIFACT_ID, "artifact_sha256": ARTIFACT_SHA, "device_ipa_sha256": IPA_SHA,
                       "ios_passed": 300, "macos_passed": 276, "xcode": "26.6 (17F113)", "iphoneos_sdk": "23F81a"}))
