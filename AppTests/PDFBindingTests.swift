@@ -177,16 +177,32 @@ final class PDFBindingTests: XCTestCase {
         let titles = ["合同甲 0001", "合同乙 0002", "合同丙 0003"]
         let font = try XCTUnwrap(UIFont(name: "PingFangSC-Regular", size: 22))
         try writer.writePDF(to: source) { context in
-            for text in titles {
+            for (index, text) in titles.enumerated() {
                 context.beginPage()
+                context.cgContext.setFillColor(gray: [0.20, 0.50, 0.85][index], alpha: 1)
+                context.cgContext.fill(CGRect(x: 0, y: 0, width: 400, height: 500))
                 (text as NSString).draw(at: CGPoint(x: 25, y: 40), withAttributes: [.font: font])
+                context.setURL(URL(string: "https://example.org/page/\(index + 1)")!, for: CGRect(x: 20, y: 200, width: 30, height: 20))
             }
         }
         // PDFKit can extract 乙 as its Unicode-compatible Kangxi radical ⼄ and add layout whitespace.
         func characters(on index: Int, in document: PDFDocument) throws -> String {
             try XCTUnwrap(document.page(at: index)?.string).precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
         }
+        // An independent Quartz read of the vector background distinguishes page content
+        // even if PDFKit's extracted-text cache behaves differently on a given OS.
+        func centerGray(on index: Int, in url: URL) throws -> Int {
+            let document = try XCTUnwrap(CGPDFDocument(url as CFURL))
+            let page = try XCTUnwrap(document.page(at: index + 1))
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            let box = page.getBoxRect(.mediaBox)
+            ctx.translateBy(x: -box.midX, y: -box.midY)
+            ctx.drawPDFPage(page)
+            return Int(try XCTUnwrap(ctx.data).load(as: UInt8.self))
+        }
         let original = try XCTUnwrap(PDFDocument(url: source))
+        XCTAssertGreaterThan(abs(try centerGray(on: 2, in: source) - centerGray(on: 0, in: source)), 60)
         for (index, title) in titles.enumerated() {
             XCTAssertEqual(try characters(on: index, in: original), title.filter { !$0.isWhitespace })
         }
@@ -195,8 +211,14 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(result.pages, 2)
         XCTAssertGreaterThan(result.bytes, 0)
         for (outputIndex, sourceIndex) in [2, 0].enumerated() {
-            XCTAssertEqual(bound.page(at: outputIndex)?.rotation, 90)
-            XCTAssertEqual(try characters(on: outputIndex, in: bound), try characters(on: sourceIndex, in: original))
+            let label = "output page \(outputIndex + 1) must represent source page \(sourceIndex + 1)"
+            let page = try XCTUnwrap(bound.page(at: outputIndex))
+            XCTAssertEqual(page.rotation, 90, label)
+            XCTAssertLessThanOrEqual(abs(try centerGray(on: outputIndex, in: result.url) - centerGray(on: sourceIndex, in: source)), 5, label)
+            XCTAssertEqual(try characters(on: outputIndex, in: bound), try characters(on: sourceIndex, in: original), label)
+            XCTAssertTrue(page.annotations.contains {
+                ($0.url ?? ($0.action as? PDFActionURL)?.url)?.absoluteString == "https://example.org/page/\(sourceIndex + 1)"
+            }, label)
         }
         XCTAssertTrue(bound.findString("0002", withOptions: []).isEmpty)
         XCTAssertEqual(PDFDocument(url: source)?.pageCount, 3)

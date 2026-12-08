@@ -46,6 +46,25 @@ def security(*args, output=False, optional=False):
         fail("macOS signing operation failed: " + args[0])
     return result.stdout if output else None
 
+def install_profile(imported, profile_uuid):
+    # Xcode 16+ uses UserData; MobileDevice is also searched by older signing tools.
+    library = Path.home() / "Library"
+    for directory in (library / "Developer/Xcode/UserData/Provisioning Profiles",
+                      library / "MobileDevice/Provisioning Profiles"):
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / (profile_uuid + ".mobileprovision")
+        try:
+            file = path.open("xb")
+        except FileExistsError:
+            if path.read_bytes() != imported:
+                fail("Existing profile with the same UUID has different content")
+            continue
+        with file:
+            info = os.fstat(file.fileno())
+            with (job / "installed-profiles.jsonl").open("a", encoding="utf-8") as marker:
+                print(json.dumps([str(path), info.st_dev, info.st_ino]), file=marker)
+            file.write(imported)
+
 def install():
     team = require("APPLE_TEAM_ID")
     password = require("IOS_CERT_PASSWORD")
@@ -71,7 +90,9 @@ def install():
         fail("Provisioning profile expired")
     if os.getenv("IOS_PROFILE_NAME") and profile["Name"] != os.environ["IOS_PROFILE_NAME"]:
         fail("IOS_PROFILE_NAME does not match the embedded profile name")
-    profile_uuid = str(uuid.UUID(profile["UUID"])).upper()
+    profile_uuid = profile["UUID"]
+    if str(uuid.UUID(profile_uuid)) != profile_uuid.lower():
+        fail("Provisioning profile UUID must be a hyphenated UUID")
     old = shlex.split(security("list-keychains", "-d", "user", output=True).decode())
     (job / "old-keychains.json").write_text(json.dumps(old), encoding="utf-8")
     temporary_password = secrets.token_urlsafe(32)
@@ -87,14 +108,8 @@ def install():
     matching = [digest for digest in re.findall(r'\b([0-9A-F]{40})\s+"(?:Apple Distribution|iPhone Distribution):', identities) if digest in allowed]
     if len(matching) != 1:
         fail("Expected one valid distribution identity whose certificate is included in this profile")
-    directory = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / (profile_uuid + ".mobileprovision")
-    if not path.exists():
-        (job / "installed-profile").write_text(str(path), encoding="utf-8")
-        path.write_bytes(imported)
-    elif path.read_bytes() != imported:
-        fail("Existing profile with the same UUID has different content")
+    install_profile(imported, profile_uuid)
+    append_env("PROFILE_NAME", profile["Name"])
     append_env("PROFILE_UUID", profile_uuid)
     append_env("CERT_SHA", matching[0])
     print("Distribution identity, provisioning profile and Bundle ID match.")
@@ -108,10 +123,16 @@ def cleanup():
             security("list-keychains", "-d", "user", "-s", *old, optional=True)
     if keychain.exists():
         security("delete-keychain", str(keychain), optional=True)
-    marker = job / "installed-profile"
+    marker = job / "installed-profiles.jsonl"
     if marker.is_file():
-        Path(marker.read_text()).unlink(missing_ok=True)
-    for name in ("signing.p12","download.mobileprovision","old-keychains.json","installed-profile"):
+        for record in marker.read_text(encoding="utf-8").splitlines():
+            name, device, inode = json.loads(record)
+            path = Path(name)
+            if path.exists():
+                current = path.lstat()
+                if (current.st_dev, current.st_ino) == (device, inode):
+                    path.unlink()
+    for name in ("signing.p12","download.mobileprovision","old-keychains.json","installed-profiles.jsonl"):
         (job / name).unlink(missing_ok=True)
 
 if __name__ == "__main__":

@@ -17,14 +17,14 @@ with open(sys.argv[1], "wb") as f:
         "manageAppVersionAndBuildNumber": False,
         "stripSwiftSymbols": True,
         "uploadSymbols": True,
-        "provisioningProfiles": {os.environ["BUNDLE_ID_PREFIX"]: os.environ["PROFILE_UUID"]},
+        "provisioningProfiles": {os.environ["BUNDLE_ID_PREFIX"]: os.environ["PROFILE_NAME"]},
     }, f)
 PY
 xcodebuild archive -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Release \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$RUNNER_TEMP/device" -archivePath "$archive" \
     CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-    CODE_SIGN_IDENTITY="$CERT_SHA" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+    CODE_SIGN_IDENTITY="$CERT_SHA" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
     CURRENT_PROJECT_VERSION="$SHIP_BUILD" COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/ship-archive.log" 2>&1 || {
     grep -E 'error:|ARCHIVE FAILED' "$RUNNER_TEMP/ship-archive.log" | tail -40 || true
     exit 1
@@ -38,9 +38,14 @@ app="$verify_dir/Payload/Paperfolio.app"
 codesign --verify --deep --strict "$app"
 test -s "$app/embedded.mobileprovision"
 python3 - "$app/Info.plist" <<'PY'
-import hashlib, json, os, plistlib, sys
+import hashlib, json, os, plistlib, subprocess, sys
 from pathlib import Path
-meta = plistlib.loads(Path(sys.argv[1]).read_bytes())
+info_path = Path(sys.argv[1])
+meta = plistlib.loads(info_path.read_bytes())
+profile = plistlib.loads(subprocess.check_output(
+    ["/usr/bin/security", "cms", "-D", "-i", str(info_path.with_name("embedded.mobileprovision"))]))
+if (profile["UUID"], profile["Name"]) != (os.environ["PROFILE_UUID"], os.environ["PROFILE_NAME"]):
+    raise SystemExit("Exported IPA contains a different provisioning profile")
 expect = {"CFBundleIdentifier":"BUNDLE_ID_PREFIX","CFBundleShortVersionString":"APP_VERSION","CFBundleVersion":"SHIP_BUILD"}
 for key, env in expect.items():
     if meta.get(key) != os.environ[env]:
