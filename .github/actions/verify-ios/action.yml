@@ -8,6 +8,9 @@ inputs:
   team-id:
     description: Apple team for manual signing
     required: false
+  artifact-cert:
+    description: Public PEM recipient certificate for encrypted signed artifacts
+    required: false
 runs:
   using: composite
   steps:
@@ -49,7 +52,7 @@ runs:
       run: bash scripts/ci/archive-ios.sh
 
     - name: Save signed App Store IPA
-      if: inputs.signed-archive == 'true'
+      if: inputs.signed-archive == 'true' && github.event.repository.private == true
       uses: actions/upload-artifact@v4
       with:
         name: Paperfolio-signed-${{ github.run_id }}-${{ github.run_attempt }}
@@ -57,6 +60,36 @@ runs:
           delivery/Paperfolio.ipa
           delivery/Paperfolio.ipa.sha256
           delivery/build.json
+        retention-days: 14
+        if-no-files-found: error
+
+    - name: Encrypt signed delivery for a public repository
+      id: encrypt
+      if: inputs.signed-archive == 'true' && github.event.repository.private != true
+      shell: bash
+      env:
+        RECIPIENT_CERT: ${{ inputs.artifact-cert }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$RECIPIENT_CERT" ]]; then
+          echo "::notice::Signed artifact skipped because no recipient certificate is configured."
+          exit 0
+        fi
+        umask 077
+        transfer=$(mktemp -d "$RUNNER_TEMP/paperfolio-transfer.XXXXXX")
+        trap 'rm -f "$transfer/delivery.zip" "$transfer/recipient.pem"; rmdir "$transfer"' EXIT
+        printf '%s\n' "$RECIPIENT_CERT" > "$transfer/recipient.pem"
+        (cd delivery && /usr/bin/zip -q "$transfer/delivery.zip" Paperfolio.ipa Paperfolio.ipa.sha256 build.json)
+        openssl cms -encrypt -binary -aes256 -outform DER -in "$transfer/delivery.zip" \
+          -out "$RUNNER_TEMP/Paperfolio-signed.zip.cms" "$transfer/recipient.pem"
+        echo "ready=true" >> "$GITHUB_OUTPUT"
+
+    - name: Save encrypted signed delivery
+      if: steps.encrypt.outputs.ready == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: Paperfolio-signed-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/Paperfolio-signed.zip.cms
         retention-days: 14
         if-no-files-found: error
 
@@ -108,3 +141,8 @@ runs:
         if [ -d "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" ]; then
           ditto -c -k --keepParent "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" evidence/Paperfolio-simulator.zip
         fi
+
+    - name: Select public test evidence
+      if: always() && github.event.repository.private != true
+      shell: bash
+      run: python3 scripts/ci/public-evidence.py evidence "$RUNNER_TEMP/paperfolio-public-evidence"

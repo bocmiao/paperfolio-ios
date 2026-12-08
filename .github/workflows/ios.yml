@@ -3,6 +3,11 @@ name: Package Paperfolio iOS
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: Standard macOS 26 runner
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
       mode:
         description: Verify, export a signed App Store IPA, or distribute it through internal TestFlight
         type: choice
@@ -28,7 +33,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 110
     env:
       BUNDLE_ID_PREFIX: ${{ vars.IOS_BUNDLE_ID || 'app.paperfolio.scanner' }}
@@ -94,13 +99,14 @@ jobs:
         with:
           signed-archive: ${{ inputs.mode != 'verify' && 'true' || 'false' }}
           team-id: ${{ secrets.APPLE_TEAM_ID }}
+          artifact-cert: ${{ vars.PAPERFOLIO_ARTIFACT_CERT }}
 
       - name: Save unsigned build and test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: paperfolio-verify-${{ github.run_id }}-${{ github.run_attempt }}
-          path: evidence/
+          path: ${{ github.event.repository.private == true && 'evidence/' || format('{0}/paperfolio-public-evidence', runner.temp) }}
           retention-days: 14
           if-no-files-found: ignore
 

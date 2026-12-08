@@ -43,13 +43,15 @@ Xcode 中可运行应用测试 `PaperfolioTests` 和界面测试 `FlatlyUITests`
 
 ## 签名打包与 TestFlight 内部测试
 
-在私仓 Actions 里手动运行 `Package Paperfolio iOS`。同一次运行会生成工程、编译 iPhone Release、测试文档核心和模拟器，再按所选模式处理产物。
+在仓库 Actions 里手动运行 `Package Paperfolio iOS`。同一次运行会生成工程、编译 iPhone Release、测试文档核心和模拟器，再按所选模式处理产物。
 
 | 模式 | 输出 |
 |---|---|
 | `verify` | 未签名 IPA、测试日志及模拟器证据 |
 | `package` | 可下载的 App Store 签名 IPA、SHA-256 和构建信息 |
 | `testflight` | 签名 IPA，上传 Apple，并验证指定内部组包含本次构建 |
+
+公开仓库使用标准 GitHub 托管运行器。签名附件使用仓库变量 `PAPERFOLIO_ARTIFACT_CERT` 中的 PEM 公钥证书加密。接收方在持有对应私钥的 Windows 用户账户下运行 `scripts/ci/open-signed-artifact.ps1 -Envelope <下载的CMS文件> -Destination Paperfolio.zip`，即可解压取得 IPA、SHA-256 和构建记录。Apple 按 TestFlight 内测组成员授予安装权限。
 
 签名使用仓库 Secrets `APPLE_TEAM_ID`、`IOS_CERT_P12_BASE64`、`IOS_CERT_PASSWORD`、`IOS_PROFILE_BASE64`。可选 `IOS_PROFILE_NAME` 用于额外核对。TestFlight 另读 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_CONTENT`，并要求 Apple 端已有当前 Bundle ID 对应的 App 记录。内部组默认名为 `Paperfolio Internal`。流程仅分配构建，成员由账号管理员管理。运行产物保留 14 天。[发布流程](.github/workflows/ios.yml) · [ios-ship 来源](scripts/ci/ios-ship-NOTICE)
 

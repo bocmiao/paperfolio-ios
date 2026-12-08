@@ -2,13 +2,19 @@ name: Diagnose native PDF binding
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Standard macOS 26 runner
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   pdf-binding:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -74,10 +80,14 @@ jobs:
             jq -e '.passedTests + .failedTests == 1' evidence/summary.json
           fi
 
+      - name: Select public test evidence
+        if: always() && github.event.repository.private != true
+        run: python3 scripts/ci/public-evidence.py evidence "$RUNNER_TEMP/paperfolio-public-evidence"
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: paperfolio-pdf-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
-          path: evidence/
+          path: ${{ github.event.repository.private == true && 'evidence/' || format('{0}/paperfolio-public-evidence', runner.temp) }}
           retention-days: 14
           if-no-files-found: error

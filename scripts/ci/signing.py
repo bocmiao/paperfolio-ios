@@ -109,6 +109,9 @@ def install():
     if len(matching) != 1:
         fail("Expected one valid distribution identity whose certificate is included in this profile")
     install_profile(imported, profile_uuid)
+    # GitHub prints job environment values beside subsequent steps.
+    for value in (profile_uuid, profile_uuid.upper(), profile["Name"], matching[0]):
+        print("::add-mask::" + value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
     append_env("PROFILE_NAME", profile["Name"])
     append_env("PROFILE_UUID", profile_uuid)
     append_env("CERT_SHA", matching[0])

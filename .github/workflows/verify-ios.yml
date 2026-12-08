@@ -1,13 +1,19 @@
 name: Verify Paperfolio iOS
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Standard macOS 26 runner
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 48
     env:
       BUNDLE_ID_PREFIX: app.paperfolio.scanner
@@ -21,6 +27,6 @@ jobs:
         if: ${{ always() }}
         with:
           name: paperfolio-delivery
-          path: evidence/
+          path: ${{ github.event.repository.private == true && 'evidence/' || format('{0}/paperfolio-public-evidence', runner.temp) }}
           retention-days: 14
           if-no-files-found: warn
