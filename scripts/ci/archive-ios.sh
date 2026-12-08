@@ -20,11 +20,10 @@ with open(sys.argv[1], "wb") as f:
         "provisioningProfiles": {os.environ["BUNDLE_ID_PREFIX"]: os.environ["PROFILE_NAME"]},
     }, f)
 PY
+xcodegen generate --spec project.archive.yml
 xcodebuild archive -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Release \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$RUNNER_TEMP/device" -archivePath "$archive" \
-    CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-    CODE_SIGN_IDENTITY="$CERT_SHA" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
     CURRENT_PROJECT_VERSION="$SHIP_BUILD" COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/ship-archive.log" 2>&1 || {
     grep -E 'error:|ARCHIVE FAILED' "$RUNNER_TEMP/ship-archive.log" | tail -40 || true
     exit 1
