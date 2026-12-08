@@ -46,7 +46,10 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
         capture(app, name: "12-A-手动调整")
         export.tap()
-        app.buttons["保存调整并导出"].tap()
+        let confirmation = app.sheets["保存调整后导出整份文稿？"]
+        let confirmExport = confirmation.buttons.matching(identifier: "adjustment.confirmExport").firstMatch
+        XCTAssertTrue(confirmExport.waitForExistence(timeout: 8))
+        confirmExport.tap()
         let pdf = app.buttons["export.format.pdf"]
         XCTAssertTrue(pdf.waitForExistence(timeout: 30))
         pdf.tap()
@@ -76,8 +79,20 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let action = app.buttons["export.actionButton"]
         XCTAssertEqual(action.label, "导出 PNG")
         action.tap()
-        XCTAssertTrue(app.buttons["存储到「文件」"].exists || app.buttons["export.saveButton"].exists)
-        app.buttons["取消"].tap()
+        let destinations = app.sheets["导出 PNG"]
+        XCTAssertTrue(destinations.buttons.matching(identifier: "export.saveButton").firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(destinations.buttons.matching(identifier: "export.shareButton").firstMatch.exists)
+        let cancel = destinations.buttons["取消"].firstMatch
+        if cancel.exists {
+            cancel.tap()
+        } else {
+            // iOS also presents this dialog as an anchored popover with a dismissible backdrop.
+            let backdrop = app.otherElements["PopoverDismissRegion"].firstMatch
+            XCTAssertTrue(backdrop.waitForExistence(timeout: 5))
+            backdrop.tap()
+        }
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: destinations)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed)
         app.buttons["export.doneButton"].tap()
         app.buttons["document.exportButton"].tap()
         XCTAssertTrue(pdf.waitForExistence(timeout: 10))
@@ -230,10 +245,14 @@ extension PaperfolioWorkflowTests {
         field.tap()
         field.typeText("R1")
         app.navigationBars.buttons["返回"].tap()
-        app.buttons["继续校对"].tap()
+        let exitAlert = app.alerts["校对内容尚未保存"]
+        XCTAssertTrue(exitAlert.waitForExistence(timeout: 8))
+        exitAlert.buttons["继续校对"].tap()
         XCTAssertTrue((field.value as? String)?.contains("R1") == true)
         app.navigationBars.buttons["返回"].tap()
-        app.buttons["放弃本页修改"].tap()
+        XCTAssertTrue(exitAlert.waitForExistence(timeout: 8))
+        exitAlert.buttons["放弃本页修改"].tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
         review.tap()
         XCTAssertEqual(field.value as? String, original)
         field.tap()

@@ -410,8 +410,9 @@ struct DocumentCameraScreen: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.black.opacity(0.74), in: Capsule())
             .frame(minWidth: 44, minHeight: 44)
+            .background(.black.opacity(0.74), in: Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Auto-capture"))

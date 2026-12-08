@@ -52,7 +52,7 @@ private struct MarkupDraft: Identifiable {
         case .browse: break
         case .note:
             let existing = page.annotations.reversed().first {
-                $0.type == PDFAnnotationSubtype.freeText.rawValue && $0.bounds.contains(first)
+                PDFMarkup.isAnnotation($0, ofType: .freeText) && $0.bounds.contains(first)
             }
             draft = MarkupDraft(page: page, position: first, annotation: existing)
         case .marker:

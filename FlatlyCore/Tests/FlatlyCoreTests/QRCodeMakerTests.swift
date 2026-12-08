@@ -1,21 +1,20 @@
 import Foundation
 import Testing
-import Vision
 import ImageIO
 @testable import FlatlyCore
 
 struct QRCodeMakerTests {
-    @Test func pngDecodesTextAndURLs() throws {
+    @Test func pngDecodesTextAndURLs() async throws {
         for original in ["  归档：验收单 №17 🧾\n保留换行  ", "https://example.org/p?id=7&rev=2"] {
             let raster = try QRCodeRaster.encode(original)
             let data = try raster.pngData()
             #expect(Array(data.prefix(8)) == [137, 80, 78, 71, 13, 10, 26, 10])
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
             let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-            let barcode = VNDetectBarcodesRequest()
-            barcode.symbologies = [.qr]
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([barcode])
-            #expect(barcode.results?.first?.payloadStringValue == original)
+            let decoded = try await PageBarcodeReader.detect(in: image)
+            #expect(decoded.count == 1)
+            #expect(decoded.first?.typeName == "QR Code")
+            #expect(decoded.first?.text == original)
         }
     }
 

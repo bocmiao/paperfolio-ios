@@ -25,8 +25,23 @@ struct PageStudioRendererTests {
 
     @Test func redactedExportContainsOneOpaqueImageAndNoTextPayload() throws {
         let sourceText = "privateAccount1234"
-        let (page, _) = SyntheticImages.page(width: 320, height: 180,
-                                             lines: [(sourceText, CGRect(x: 0.1, y: 0.7, width: 0.8, height: 0.24))])
+        let (drawing, _) = SyntheticImages.page(width: 320, height: 180,
+                                                lines: [(sourceText, CGRect(x: 0.1, y: 0.7, width: 0.8, height: 0.24))])
+        let input = NSMutableData()
+        let jpeg = try #require(CGImageDestinationCreateWithData(input, "public.jpeg" as CFString, 1, nil))
+        let privateProperties: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: sourceText],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 31.2, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 121.5, kCGImagePropertyGPSLongitudeRef: "E"]
+        ]
+        CGImageDestinationAddImage(jpeg, drawing, privateProperties as CFDictionary)
+        try #require(CGImageDestinationFinalize(jpeg))
+        let inputSource = try #require(CGImageSourceCreateWithData(input as Data as CFData, nil))
+        let inputProperties = try #require(CGImageSourceCopyPropertiesAtIndex(inputSource, 0, nil) as NSDictionary?)
+        let inputExif = try #require(inputProperties[kCGImagePropertyExifDictionary] as? NSDictionary)
+        #expect(inputExif[kCGImagePropertyExifUserComment] as? String == sourceText)
+        #expect(inputProperties[kCGImagePropertyGPSDictionary] != nil)
+        let page = try #require(CGImageSourceCreateImageAtIndex(inputSource, 0, nil))
         let png = try PageStudioRenderer().redactedPNG(page, masks: [.init(x: 0, y: 0, width: 1, height: 0.4)])
         let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
         #expect(CGImageSourceGetCount(source) == 1)
@@ -44,7 +59,23 @@ struct PageStudioRendererTests {
         #expect(flat.rgba(x: 177, y: 140).r == original.rgba(x: 177, y: 140).r)
         #expect(png.range(of: Data(sourceText.utf8)) == nil)
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary?
-        #expect(properties?[kCGImagePropertyExifDictionary] == nil)
+        // ImageIO may derive dimensions and color space from the pixel headers even when
+        // the PNG has no serialized EXIF. Verify both the on-disk chunks and decoded fields.
+        var stream = png.dropFirst(8)
+        var chunks: [String] = []
+        while !stream.isEmpty {
+            try #require(stream.count >= 12)
+            let length = stream.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            try #require(length <= stream.count - 12)
+            chunks.append(String(decoding: stream.dropFirst(4).prefix(4), as: UTF8.self))
+            stream = stream.dropFirst(length + 12)
+        }
+        #expect(chunks.first == "IHDR" && chunks.last == "IEND" && chunks.contains("IDAT"))
+        #expect(Set(chunks).isSubset(of: ["IHDR", "PLTE", "sRGB", "IDAT", "IEND"]))
+        let decodedExif = properties?[kCGImagePropertyExifDictionary] as? NSDictionary
+        let derivedKeys: Set<String> = [kCGImagePropertyExifColorSpace as String, kCGImagePropertyExifPixelXDimension as String,
+                                        kCGImagePropertyExifPixelYDimension as String]
+        #expect(Set((decodedExif?.allKeys ?? []).map { String(describing: $0) }).isSubset(of: derivedKeys))
         #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
     }
 

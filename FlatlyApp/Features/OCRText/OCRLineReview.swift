@@ -44,7 +44,7 @@ struct ReviewExitControls: ViewModifier {
                         .accessibilityIdentifier("review.save")
                 }
             }
-            .confirmationDialog("校对内容尚未保存", isPresented: $leaving, titleVisibility: .visible) {
+            .alert("校对内容尚未保存", isPresented: $leaving) {
                 Button("保存并返回", action: save)
                 Button("放弃本页修改", role: .destructive) { dismiss() }
                 Button("继续校对", role: .cancel) {}

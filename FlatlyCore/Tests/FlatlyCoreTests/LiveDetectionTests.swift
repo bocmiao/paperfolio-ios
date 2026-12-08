@@ -29,7 +29,7 @@ extension FixtureTests {
 
         @Test(arguments: Fixtures.sampleNames)
         func liveAgreesWithStillDetection(name: String) throws {
-            let photo = try Fixtures.photo(name, maxDimension: 2000)
+            let photo = try Fixtures.visionPhoto(name, maxDimension: 2000)
             let still = try DocumentDetector().detect(in: photo)
             let buffer = try Self.sensorBuffer(fromUpright: photo)
             #expect(CVPixelBufferGetWidth(buffer) > CVPixelBufferGetHeight(buffer) || photo.width > photo.height,
@@ -42,7 +42,7 @@ extension FixtureTests {
         /// The camera delivers YUV 4:2:0 frames; live detection must work on them as on BGRA.
         @Test(arguments: Fixtures.sampleNames)
         func liveDetectsInCameraYUVBuffers(name: String) throws {
-            let photo = try Fixtures.photo(name, maxDimension: 2000)
+            let photo = try Fixtures.visionPhoto(name, maxDimension: 2000)
             let still = try DocumentDetector().detect(in: photo)
             let yuv = try Self.sensorBuffer(fromUpright: photo, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
             #expect(CVPixelBufferGetPixelFormatType(yuv) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)

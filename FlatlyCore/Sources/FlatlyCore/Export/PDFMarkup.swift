@@ -15,6 +15,15 @@ private typealias MarkupPath = NSBezierPath
 /// These annotations live on a separate PDFDocument with its original page streams and OCR text.
 @MainActor
 public enum PDFMarkup {
+    /// PDFKit can expose the PDF name as "FreeText" on a page and "/FreeText" in its subtype constants.
+    public static func isAnnotation(_ annotation: PDFAnnotation, ofType subtype: PDFAnnotationSubtype) -> Bool {
+        guard let name = annotation.type else { return false }
+        let slash = CharacterSet(charactersIn: "/")
+        return name.trimmingCharacters(in: slash).caseInsensitiveCompare(
+            subtype.rawValue.trimmingCharacters(in: slash)
+        ) == .orderedSame
+    }
+
     public static func note(on page: PDFPage, at point: CGPoint, text: String) -> PDFAnnotation? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let pageBox = page.bounds(for: .cropBox)

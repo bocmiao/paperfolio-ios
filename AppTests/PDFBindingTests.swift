@@ -174,19 +174,30 @@ final class PDFBindingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("source.pdf")
         let writer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 500))
+        let titles = ["合同甲 0001", "合同乙 0002", "合同丙 0003"]
+        let font = try XCTUnwrap(UIFont(name: "PingFangSC-Regular", size: 22))
         try writer.writePDF(to: source) { context in
-            for text in ["合同甲 0001", "合同乙 0002", "合同丙 0003"] {
+            for text in titles {
                 context.beginPage()
-                (text as NSString).draw(at: CGPoint(x: 25, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 22)])
+                (text as NSString).draw(at: CGPoint(x: 25, y: 40), withAttributes: [.font: font])
             }
+        }
+        // PDFKit may insert layout whitespace between CJK glyphs when extracting a rotated page.
+        func characters(on index: Int, in document: PDFDocument) throws -> String {
+            try XCTUnwrap(document.page(at: index)?.string).filter { !$0.isWhitespace }
+        }
+        let original = try XCTUnwrap(PDFDocument(url: source))
+        for (index, title) in titles.enumerated() {
+            XCTAssertEqual(try characters(on: index, in: original), title.filter { !$0.isWhitespace })
         }
         let result = try PDFBinding.write(inputs: [.init(url: source, pages: "3,1", rotation: 90)], title: "归档/副本", into: root)
         let bound = try XCTUnwrap(PDFDocument(url: result.url))
         XCTAssertEqual(result.pages, 2)
         XCTAssertGreaterThan(result.bytes, 0)
-        XCTAssertEqual(bound.page(at: 0)?.rotation, 90)
-        XCTAssertTrue(bound.page(at: 0)?.string?.contains("0003") == true)
-        XCTAssertTrue(bound.page(at: 1)?.string?.contains("合同甲") == true)
+        for (outputIndex, sourceIndex) in [2, 0].enumerated() {
+            XCTAssertEqual(bound.page(at: outputIndex)?.rotation, 90)
+            XCTAssertEqual(try characters(on: outputIndex, in: bound), try characters(on: sourceIndex, in: original))
+        }
         XCTAssertTrue(bound.findString("0002", withOptions: []).isEmpty)
         XCTAssertEqual(PDFDocument(url: source)?.pageCount, 3)
     }

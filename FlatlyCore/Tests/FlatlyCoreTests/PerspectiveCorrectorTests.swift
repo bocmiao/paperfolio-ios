@@ -136,7 +136,7 @@ extension FixtureTests {
         @Test(arguments: Fixtures.names)
         func correctedAspectMatchesSheetOrientation(name: String) throws {
             let fixture = Fixtures.fixture(name)
-            let photo = try Fixtures.photo(name)
+            let photo = try Fixtures.visionPhoto(name)
             let detected = try DocumentDetector().detect(in: photo)
             let page = try PerspectiveCorrector().correct(photo, to: detected.quad)
             print("\(name): photo \(photo.width)x\(photo.height) → page \(page.width)x\(page.height) (\(fixture.orientation))")
@@ -154,7 +154,7 @@ extension FixtureTests {
             let url = Fixtures.url(name)
             let focal = ImageCodec().focalLength35mm(of: try Data(contentsOf: url))
             #expect(focal == 26, "\(name): FocalLenIn35mmFilm \(String(describing: focal))")
-            let photo = try Fixtures.photo(name)
+            let photo = try Fixtures.visionPhoto(name)
             let detected = try DocumentDetector().detect(in: photo)
             let imageSize = CGSize(width: photo.width, height: photo.height)
             let px = detected.quad.scaled(to: imageSize)

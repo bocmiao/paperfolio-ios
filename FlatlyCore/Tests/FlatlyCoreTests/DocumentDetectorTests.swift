@@ -16,7 +16,7 @@ extension FixtureTests {
     @Suite struct DocumentDetectorFixtureTests {
         @Test(arguments: Fixtures.names)
         func detectsSheet(name: String) throws {
-            let photo = try Fixtures.photo(name)
+            let photo = try Fixtures.visionPhoto(name)
             let result = try DocumentDetector().detect(in: photo)
             print("\(name): source \(result.source) confidence \(result.confidence) area \(result.quad.area)")
             #expect(result.source != .fullFrame)

@@ -8,6 +8,7 @@ enum ModelContainerFactory {
     /// Persistent on-disk store in the app's default location.
     static func makePersistent() throws -> ModelContainer {
         let configuration = ModelConfiguration("Flatly", schema: schema, isStoredInMemoryOnly: false, allowsSave: true, cloudKitDatabase: .none)
+        try FileManager.default.createDirectory(at: configuration.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         return try ModelContainer(for: schema, configurations: [configuration])
     }
 

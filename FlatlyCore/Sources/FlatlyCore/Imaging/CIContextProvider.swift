@@ -12,10 +12,16 @@ enum CIContextProvider {
             .useSoftwareRenderer: false,
         ])
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+        #if targetEnvironment(simulator)
+        let visionSoftwareContext = CIContext(options: [.useSoftwareRenderer: true])
+        #endif
     }
     private static let storage = Storage()
 
     static var shared: CIContext { storage.context }
+    #if targetEnvironment(simulator)
+    static var visionSoftwareContext: CIContext { storage.visionSoftwareContext }
+    #endif
 
     /// sRGB, used as the output colour space whenever the input's colour space is not RGB.
     static var sRGB: CGColorSpace { storage.sRGB }

@@ -60,7 +60,39 @@ public struct PageStudioRenderer: Sendable {
         else { throw FlatlyCoreError.encodingFailed }
         CGImageDestinationAddImage(encoder, flattened, nil)
         guard CGImageDestinationFinalize(encoder) else { throw FlatlyCoreError.encodingFailed }
-        return data as Data
+        return try pixelOnlyPNG(data as Data)
+    }
+
+    /// Retain the encoded pixels, palette and standard sRGB rendering intent. ImageIO can
+    /// add ancillary chunks even when encoding a newly drawn bitmap with no metadata options.
+    private func pixelOnlyPNG(_ encoded: Data) throws -> Data {
+        let signature = Data([137, 80, 78, 71, 13, 10, 26, 10])
+        guard encoded.starts(with: signature) else { throw FlatlyCoreError.encodingFailed }
+        var output = signature
+        var offset = signature.count
+        while encoded.count - offset >= 12 {
+            let length = encoded[offset..<(offset + 4)].reduce(0) { ($0 << 8) | Int($1) }
+            guard length <= encoded.count - offset - 12 else { throw FlatlyCoreError.encodingFailed }
+            let type = String(decoding: encoded[(offset + 4)..<(offset + 8)], as: UTF8.self)
+            let end = offset + length + 12  // length, type, payload and CRC
+            switch type {
+            case "IHDR":
+                output.append(encoded[offset..<end])
+                // The bitmap was drawn in sRGB. Use its standard intent (perceptual, 0)
+                // in place of any ICC profile the encoder attached.
+                output.append(contentsOf: [0, 0, 0, 1, 0x73, 0x52, 0x47, 0x42, 0, 0xAE, 0xCE, 0x1C, 0xE9])
+            case "PLTE", "IDAT":
+                output.append(encoded[offset..<end])
+            case "IEND":
+                guard length == 0, end == encoded.count else { throw FlatlyCoreError.encodingFailed }
+                output.append(encoded[offset..<end])
+                return output
+            default:
+                break
+            }
+            offset = end
+        }
+        throw FlatlyCoreError.encodingFailed
     }
 
     private func rgbContext(width: Int, height: Int) throws -> CGContext {

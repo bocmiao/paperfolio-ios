@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(Vision)
 import CoreGraphics
+import CoreML
 import Vision
 #endif
 
@@ -105,6 +106,23 @@ public enum PageBarcodeReader {
 /// concurrently with perform(); the results are read on the performing thread after it returns.
 private final class BarcodeImageRequest: @unchecked Sendable {
     private let request = VNDetectBarcodesRequest()
+
+    init() {
+        #if targetEnvironment(simulator)
+        // Newer barcode revisions compile Quagga's accelerator model, which can return
+        // no observations in a hosted simulator. Use Vision's CPU barcode implementation there.
+        if VNDetectBarcodesRequest.supportedRevisions.contains(VNDetectBarcodesRequestRevision1) {
+            request.revision = VNDetectBarcodesRequestRevision1
+        }
+        if let stages = try? request.supportedComputeStageDevices {
+            for (stage, devices) in stages {
+                if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) {
+                    request.setComputeDevice(cpu, for: stage)
+                }
+            }
+        }
+        #endif
+    }
 
     func cancel() { request.cancel() }
 

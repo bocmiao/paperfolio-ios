@@ -18,7 +18,16 @@ public struct DocumentDetector: Sendable {
     static let minimumSegmentationArea: CGFloat = 0.08
 
     public func detect(in image: CGImage) throws -> DetectedDocument {
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        #if targetEnvironment(simulator)
+        // Apple's simulator cannot render every input pixel format used by Vision.
+        // Draw into an ordinary 8-bit RGBA buffer before asking it to find the sheet.
+        let rgba = try image.makeRGBAContext(width: image.width, height: image.height)
+        rgba.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let input = rgba.makeImage() else { throw FlatlyCoreError.invalidImage }
+        #else
+        let input = image
+        #endif
+        let handler = VNImageRequestHandler(cgImage: input, options: Self.visionOptions)
 
         if let segmented = try? segmentation(handler: handler) {
             return segmented
@@ -38,11 +47,19 @@ public struct DocumentDetector: Sendable {
     ///     bottom-left-origin space, like every other `Quadrilateral`.
     /// - Returns: nil when no sheet is found with sufficient confidence.
     public func detectLive(in pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) throws -> DetectedDocument? {
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: Self.visionOptions)
         return try segmentation(handler: handler)
     }
 
     // MARK: - Private
+
+    private static var visionOptions: [VNImageOption: Any] {
+        #if targetEnvironment(simulator)
+        [.ciContext: CIContextProvider.visionSoftwareContext]
+        #else
+        [:]
+        #endif
+    }
 
     private func segmentation(handler: VNImageRequestHandler) throws -> DetectedDocument? {
         let request = VNDetectDocumentSegmentationRequest()
