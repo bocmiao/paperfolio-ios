@@ -1,29 +1,64 @@
 import SwiftUI
 
-/// The pages taken so far in a Offscan camera session, opened from the camera's thumbnail over the
-/// live camera (auto-capture is paused meanwhile). Each page can be deleted (button or swipe);
-/// "Keep Scanning" closes the sheet; "Finish Scanning" closes it and ends shooting like the
-/// camera's Done.
+/// Full-page review during a camera session. Only the selected shot decodes a large source image.
 struct CapturedPagesSheet: View {
     let pages: CameraPageQueue
-    /// Same condition as the camera's Done (at least one page, no photo still on its way).
     let canFinish: Bool
     let onDelete: (UUID) -> Void
-    /// Finish Scanning: the camera closes this sheet, then ends shooting.
     let onFinish: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var selection: UUID
+    @State private var confirmsRemoval = false
+
+    init(pages: CameraPageQueue, canFinish: Bool, onDelete: @escaping (UUID) -> Void, onFinish: @escaping () -> Void) {
+        self.pages = pages
+        self.canFinish = canFinish
+        self.onDelete = onDelete
+        self.onFinish = onFinish
+        _selection = State(initialValue: pages.shots.last?.id ?? UUID())
+    }
+
+    private var selectedIndex: Int? {
+        pages.shots.firstIndex { $0.id == selection }
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(Array(pages.shots.enumerated()), id: \.element.id) { index, shot in
-                    row(shot, number: index + 1)
+            VStack(spacing: 0) {
+                if let index = selectedIndex {
+                    HStack {
+                        Text("拍摄原图").font(.headline)
+                        Spacer()
+                        Text("第 \(index + 1) / \(pages.count) 页")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("camera.pages.position")
+                        Button(role: .destructive) {
+                            confirmsRemoval = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel(Text("Delete Page"))
+                        .accessibilityIdentifier("camera.pages.delete")
+                        .confirmationDialog("删除第 \(index + 1) 页？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+                            Button("Delete Page", role: .destructive) { removePage(at: index) }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                    }
+                    .padding(.horizontal)
                 }
-            }
-            // The primary action, full width at the bottom; Keep Scanning stays the secondary one
-            // in the bar.
-            .safeAreaInset(edge: .bottom) {
+                TabView(selection: $selection) {
+                    ForEach(Array(pages.shots.enumerated()), id: \.element.id) { index, shot in
+                        CapturedPhotoPreview(pages: pages, shot: shot, number: index + 1, isSelected: selection == shot.id)
+                            .tag(shot.id)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                if pages.count > 1 {
+                    CapturePageStrip(pages: pages, selection: selection, identifierPrefix: "camera.pages.select") { selection = $0 }
+                }
                 Button(action: onFinish) {
                     Text("Finish Scanning")
                         .font(.headline)
@@ -36,9 +71,8 @@ struct CapturedPagesSheet: View {
                 .accessibilityIdentifier("camera.pages.finish")
                 .padding(.horizontal)
                 .padding(.vertical, 8)
-                // Matches the sheet, so rows scrolling under the button stay hidden.
-                .background(Color(uiColor: .systemGroupedBackground))
             }
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(Text("Scanned Pages"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -50,47 +84,99 @@ struct CapturedPagesSheet: View {
         }
     }
 
-    private func row(_ shot: CameraPageQueue.Shot, number: Int) -> some View {
-        HStack(spacing: 12) {
-            thumbnail(shot)
-            Text("Page \(number)")
-            Spacer()
-            Button(role: .destructive) {
-                onDelete(shot.id)
-            } label: {
-                Image(systemName: "trash")
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(Text("Delete Page"))
-            .accessibilityIdentifier("camera.pages.delete")
+    private func removePage(at index: Int) {
+        guard pages.shots.indices.contains(index), pages.shots[index].id == selection else { return }
+        let removed = selection
+        if index + 1 < pages.count {
+            selection = pages.shots[index + 1].id
+        } else if index > 0 {
+            selection = pages.shots[index - 1].id
         }
-        .swipeActions {
-            Button(role: .destructive) {
-                onDelete(shot.id)
-            } label: {
-                Label("Delete Page", systemImage: "trash")
+        onDelete(removed)
+    }
+}
+
+struct CapturePageStrip: View {
+    let pages: CameraPageQueue
+    let selection: UUID
+    let identifierPrefix: String
+    let onSelect: (UUID) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 8) {
+                    ForEach(Array(pages.shots.enumerated()), id: \.element.id) { index, shot in
+                        Button { onSelect(shot.id) } label: {
+                            VStack(spacing: 2) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 5).fill(Color(uiColor: .secondarySystemGroupedBackground))
+                                    if let image = shot.thumbnail {
+                                        Image(decorative: image, scale: 1).resizable().scaledToFit().padding(3)
+                                    } else if shot.isStaging {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 48, height: 50)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .strokeBorder(selection == shot.id ? Color.accentColor : .clear, lineWidth: 2)
+                                }
+                                Text(verbatim: String(index + 1)).font(.caption.monospacedDigit())
+                            }
+                        }
+                        .id(shot.id)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Page \(index + 1)"))
+                        .accessibilityAddTraits(selection == shot.id ? .isSelected : [])
+                        .accessibilityIdentifier("\(identifierPrefix).\(index + 1)")
+                    }
+                }
+                .padding(.horizontal)
             }
+            .scrollIndicators(.hidden)
+            .onChange(of: selection, initial: true) { _, id in proxy.scrollTo(id, anchor: .center) }
         }
     }
+}
 
-    private func thumbnail(_ shot: CameraPageQueue.Shot) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return ZStack {
-            Color(.secondarySystemBackground)
-            if let image = shot.thumbnail {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-            } else if shot.isStaging {
+private struct CapturedPhotoPreview: View {
+    let pages: CameraPageQueue
+    let shot: CameraPageQueue.Shot
+    let number: Int
+    let isSelected: Bool
+
+    @Environment(AppServices.self) private var services
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if let image {
+                ZoomableScanImage(image: image, label: String(localized: "Page \(number)"))
+                    .accessibilityIdentifier("camera.pages.image.\(number)")
+            } else if failed {
+                ContentUnavailableView("无法读取这张照片", systemImage: "photo.badge.exclamationmark")
+            } else if isSelected {
                 ProgressView()
-            } else {
-                Image(systemName: "doc")
-                    .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 56, height: 56)
-        .clipShape(shape)
-        .accessibilityHidden(true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: isSelected) {
+            image = nil
+            failed = false
+            guard isSelected else { return }
+            let page = await pages.page(for: shot.id)
+            guard !Task.isCancelled else { return }
+            if let page,
+               let source = try? await services.processor.loadImage(pageID: page.id, kind: .source, maxDimension: ScanProcessor.reviewMaxDimension) {
+                guard !Task.isCancelled else { return }
+                image = source
+            } else if !Task.isCancelled {
+                failed = true
+            }
+        }
     }
 }

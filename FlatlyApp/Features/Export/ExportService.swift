@@ -15,6 +15,7 @@ enum ExportService {
         let format: ExportFormat
         let pageSize: PageSizeOption
         let compression: CompressionLevel
+        let pngResolution: PNGExportResolution
         /// Encrypts the PDF when set; always nil for JPG. Lives only as long as the request.
         let password: String?
     }
@@ -24,6 +25,7 @@ enum ExportService {
         format: ExportFormat,
         pageSize: PageSizeOption,
         compression: CompressionLevel,
+        pngResolution: PNGExportResolution = .original,
         password: String? = nil,
         textMode: PDFTextLayerMode = .imageOnly,
         pageRange: String = "",
@@ -66,7 +68,7 @@ enum ExportService {
             documentID: documentID,
             versions: Dictionary(uniqueKeysWithValues: ids.map { ($0, services.assembler.imageVersion(pageID: $0)) }),
             sourceOrder: sourceOrder, pageIDs: ids, ocr: text, title: current.title, format: format, pageSize: pageSize,
-            compression: compression, password: format == .pdf ? password : nil
+            compression: compression, pngResolution: pngResolution, password: format == .pdf ? password : nil
         )
     }
 
@@ -87,8 +89,10 @@ enum ExportService {
                 documentID: request.documentID
             )]
         case .jpg, .png:
-            urls = try await processor.exportImages(pageIDs: request.pageIDs, compression: request.compression,
-                                                    asPNG: request.format == .png, title: request.title, documentID: request.documentID)
+            urls = try await processor.exportImages(
+                pageIDs: request.pageIDs, compression: request.compression, asPNG: request.format == .png,
+                pngResolution: request.pngResolution, title: request.title, documentID: request.documentID
+            )
         }
         if Task.isCancelled {
             ScanProcessor.removeTemporaryExport(urls)

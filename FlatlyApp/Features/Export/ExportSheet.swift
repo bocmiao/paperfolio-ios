@@ -2,9 +2,9 @@ import SwiftUI
 import FlatlyCore
 
 /// Export options for a document: a header (first page, title, page count), format, page size
-/// and compression, with one bottom action offering Share or Save to Files.
+/// and compression, with a measured preview before Share or Save to Files.
 /// Files are produced in the background by `ExportService` (via `ScanProcessor`) into a temporary
-/// folder. The chosen settings are remembered and reused by the one-tap "Share PDF".
+/// folder. Compression settings can be changed here and in the library's PDF shortcut.
 /// An optional password (this sheet only, never stored) encrypts the PDF.
 struct ExportSheet: View {
     let document: ScanDocument
@@ -15,25 +15,16 @@ struct ExportSheet: View {
     @AppStorage("exportFormat") private var format: ExportFormat = .pdf
     @AppStorage("exportPageSize") private var pageSize: PageSizeOption = .regionDefault
     @AppStorage("exportCompression") private var compression: CompressionLevel = .low
+    @AppStorage("exportPNGResolution") private var pngResolution: PNGExportResolution = .original
     /// Plain view state, deliberately not `@AppStorage`/`@SceneStorage`: the password applies to
     /// this sheet's exports only and is gone when the sheet closes.
     @State private var pdfPassword: String?
     @State private var searchablePDF = false
     @State private var pageRange = ""
-    @State private var previewFiles: ExportedFiles?
-    @State private var previewOwner: ExportedFiles?
-    @State private var previewHandoff: Destination?
-
+    @State private var result: MeasuredExport?
     @State private var exportTask: Task<Void, Never>?
     @State private var exportLabel: LocalizedStringKey = "Exporting…"
-    @State private var shareFiles: ExportedFiles?
-    @State private var saveFiles: ExportedFiles?
     @State private var errorMessage: String?
-    @State private var savedMessageVisible = false
-
-    @State private var chooseDestination = false
-
-    private enum Destination { case share, files, preview }
 
     var body: some View {
         let pageCount = document.pages.count
@@ -51,6 +42,8 @@ struct ExportSheet: View {
                 } header: {
                     Text("File Format").font(.headline).foregroundStyle(.primary).textCase(nil)
                 }
+
+                compressionOptions
 
                 if pageCount > 1 {
                     Section("导出页码") {
@@ -80,18 +73,11 @@ struct ExportSheet: View {
                         if pdfPassword != nil { Text("The exported PDF will ask for this password.") }
                     }
                 }
-                Section {
-                    Button { export(to: .preview) } label: {
-                        Label("预览成品与大小", systemImage: "doc.viewfinder")
-                    }
-                    .disabled(exportTask != nil || !validRange(count: pageCount))
-                    .accessibilityIdentifier("export.preview")
-                }
             }
             .scrollContentBackground(.hidden)
             .background(Color.scanCanvas)
             .safeAreaInset(edge: .bottom) {
-                Button { chooseDestination = true } label: {
+                Button(action: generate) {
                     Label("Export \(format.displayName)", systemImage: "square.and.arrow.up")
                         .font(.headline)
                         .onAccentForeground()
@@ -102,15 +88,7 @@ struct ExportSheet: View {
                 .controlSize(.large)
                 .disabled(!validRange(count: pageCount) || exportTask != nil)
                 .accessibilityIdentifier("export.actionButton")
-                .confirmationDialog(
-                    Text("Export \(format.displayName)"), isPresented: $chooseDestination, titleVisibility: .visible
-                ) {
-                    Button("Save to Files") { export(to: .files) }
-                        .accessibilityIdentifier("export.saveButton")
-                    Button("Share") { export(to: .share) }
-                        .accessibilityIdentifier("export.shareButton")
-                    Button("Cancel", role: .cancel) {}
-                } message: { Text(document.title) }
+                .accessibilityHint("生成后可查看文件大小、预览、分享或存储到文件。")
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .background(Color.scanCanvas)
@@ -123,7 +101,7 @@ struct ExportSheet: View {
                         .accessibilityLabel("Back")
                         .accessibilityIdentifier("export.doneButton")
                 }
-                if format != .png {
+                if format == .pdf {
                     ToolbarItem(placement: .topBarTrailing) {
                         NavigationLink {
                             advancedOptions
@@ -136,36 +114,7 @@ struct ExportSheet: View {
             .onChange(of: format) { _, _ in searchablePDF = false }
 
             .progressOverlay(exportTask != nil, label: exportLabel, onCancel: cancelExport)
-            // Shared files stay until the document is deleted or the next launch:
-            // AirDrop (which can continue after the sheet closes) and Copy may still read them.
-            .sheet(item: $previewFiles, onDismiss: finishPreview) { files in
-                ExportPreviewPanel(files: files, share: { leavePreview(for: .share) },
-                                   save: { leavePreview(for: .files) }, close: { previewFiles = nil })
-            }
-            .sheet(item: $shareFiles) { files in
-                ShareSheet(items: files.urls) { completed in
-                    if !completed { ScanProcessor.removeTemporaryExport(files.urls) }
-                    shareFiles = nil
-                }
-                    .presentationDetents([.medium, .large])
-                    .ignoresSafeArea()
-            }
-            .sheet(item: $saveFiles) { files in
-                DocumentExportPicker(urls: files.urls) { saved in
-                    saveFiles = nil
-                    if saved { savedMessageVisible = true }
-                }
-                .ignoresSafeArea()
-                .onDisappear {
-                    // The picker copies (asCopy) and the copy is complete when it reports back, so
-                    // the temp files can go whether the user saved, cancelled or swiped away.
-                    let urls = files.urls
-                    Task.detached(priority: .utility) { ScanProcessor.removeTemporaryExport(urls) }
-                }
-            }
-            .alert(Text("Saved to Files"), isPresented: $savedMessageVisible) {
-                Button("OK", role: .cancel) {}
-            }
+            .modifier(ExportResultPresenter(result: $result))
             .alert(
                 Text("Export Failed"),
                 isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -190,20 +139,43 @@ struct ExportSheet: View {
         return "按输入顺序导出 \(selected.count) 页。"
     }
 
-    private func leavePreview(for destination: Destination) {
-        previewHandoff = destination
-        previewFiles = nil
-    }
-
-    private func finishPreview() {
-        guard let files = previewOwner else { return }
-        previewOwner = nil
-        switch previewHandoff {
-        case .share: shareFiles = files
-        case .files: saveFiles = files
-        default: Task.detached(priority: .utility) { ScanProcessor.removeTemporaryExport(files.urls) }
+    private var compressionOptions: some View {
+        Section {
+            if format == .png {
+                Picker("PNG 尺寸", selection: $pngResolution) {
+                    Text("原尺寸").tag(PNGExportResolution.original)
+                    Text("均衡").tag(PNGExportResolution.standard)
+                    Text("小文件").tag(PNGExportResolution.compact)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("export.pngResolution")
+            } else {
+                Picker("压缩质量", selection: $compression) {
+                    ForEach(CompressionLevel.allCases, id: \.self) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("export.compressionPicker")
+            }
+        } header: {
+            Text(format == .png ? "PNG 尺寸" : "压缩质量")
+                .font(.headline).foregroundStyle(.primary).textCase(nil)
+        } footer: {
+            if format == .png {
+                if let limit = pngResolution.maxPixelDimension {
+                    Text("最长边限制为 \(limit.formatted(.number.grouping(.never))) 像素，再以 PNG 无损编码。")
+                } else {
+                    Text("保留处理后的全部像素，以 PNG 无损编码。")
+                }
+            } else {
+                switch compression {
+                case .low: Text("保留处理后的分辨率，适合放大阅读和打印。")
+                case .medium: Text("适度压缩图像，兼顾文稿清晰度和文件大小。")
+                case .high: Text("最长边限制为 1600 像素，适合通过聊天或邮件发送。")
+                }
+            }
         }
-        previewHandoff = nil
     }
 
     private func formatRow(_ option: ExportFormat) -> some View {
@@ -248,12 +220,6 @@ struct ExportSheet: View {
                     }
                     .accessibilityIdentifier("export.pageSizePicker")
                 }
-                Picker("Quality", selection: $compression) {
-                    ForEach(CompressionLevel.allCases, id: \.self) { level in
-                        Text(level.displayName).tag(level)
-                    }
-                }
-                .accessibilityIdentifier("export.compressionPicker")
             }
             if format == .pdf {
                 Section {
@@ -275,10 +241,11 @@ struct ExportSheet: View {
 
     // MARK: Export
 
-    private func export(to destination: Destination) {
+    private func generate() {
         guard exportTask == nil else { return }
         let documentID = document.id
         let format = format, pageSize = pageSize, compression = compression
+        let pngResolution = pngResolution
         let password = format == .pdf ? pdfPassword : nil
         let range = pageRange
         let textMode: PDFTextLayerMode = searchablePDF && format == .pdf ? .searchable : .imageOnly
@@ -286,10 +253,12 @@ struct ExportSheet: View {
         exportLabel = "Exporting…"
 
         exportTask = Task {
+            var urls: [URL] = []
             do {
                 let prepared = try await ExportService.prepareRequest(
                     documentID: documentID, format: format, pageSize: pageSize, compression: compression,
-                    password: password, textMode: textMode, pageRange: range, services: services, onRecognizing: { exportLabel = "Recognizing text…" }
+                    pngResolution: pngResolution, password: password, textMode: textMode, pageRange: range,
+                    services: services, onRecognizing: { exportLabel = "Recognizing text…" }
                 )
                 guard !Task.isCancelled else { return }
                 guard let request = prepared else {
@@ -297,21 +266,13 @@ struct ExportSheet: View {
                     return
                 }
                 exportLabel = "Exporting…"
-                let urls = try await ExportService.export(request, services: services)
-                guard !Task.isCancelled else {
-                    ScanProcessor.removeTemporaryExport(urls)
-                    return
-                }
+                urls = try await ExportService.export(request, services: services)
+                let measured = try await MeasuredExport.measure(urls)
+                try Task.checkCancellation()
                 exportTask = nil
-                switch destination {
-                case .preview:
-                    let files = ExportedFiles(urls: urls)
-                    previewOwner = files
-                    previewFiles = files
-                case .share: shareFiles = ExportedFiles(urls: urls)
-                case .files: saveFiles = ExportedFiles(urls: urls)
-                }
+                result = measured
             } catch {
+                ScanProcessor.removeTemporaryExport(urls)
                 // A cancelled export was already cleared by `cancelExport`.
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 exportTask = nil
@@ -339,7 +300,7 @@ private extension ExportFormat {
         switch self {
         case .pdf: "Keep pages together for reading or printing."
         case .jpg: "Smaller images for sending, one per page."
-        case .png: "Keep the edited pixels, one image per page."
+        case .png: "每页生成一张 PNG，可保留原尺寸或缩小像素尺寸。"
         }
     }
 

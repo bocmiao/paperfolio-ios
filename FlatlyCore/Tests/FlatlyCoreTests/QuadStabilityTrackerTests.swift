@@ -46,6 +46,30 @@ struct QuadStabilityTrackerTests {
         #expect(!tracker.isStable(at: start + 1))
     }
 
+    @Test func gradualDriftDoesNotCountAsHoldingThePageStill() {
+        var tracker = QuadStabilityTracker()
+        let start = Date(timeIntervalSince1970: 0)
+        for frame in 0..<25 {
+            let now = start + Double(frame) * 0.1
+            tracker.update(with: Self.jittered(Self.sheet, by: CGFloat(frame) * 0.004), at: now)
+            #expect(!tracker.isStable(at: now))
+        }
+        let finalPosition = Self.jittered(Self.sheet, by: 0.096)
+        for frame in 25...36 {
+            tracker.update(with: finalPosition, at: start + Double(frame) * 0.1)
+        }
+        #expect(tracker.isStable(at: start + 3.6))
+    }
+
+    @Test func firstFrameAfterVideoStallStartsFresh() {
+        var tracker = QuadStabilityTracker()
+        let start = Date(timeIntervalSince1970: 0)
+        tracker.update(with: Self.sheet, at: start)
+        tracker.update(with: Self.sheet, at: start + 3)
+        #expect(tracker.progress(at: start + 3) == 0)
+        #expect(!tracker.isStable(at: start + 3))
+    }
+
     @Test func briefDropoutIsTolerated_longDropoutResets() {
         var tracker = QuadStabilityTracker(requiredDuration: 0.9, dropoutGrace: 0.35)
         let start = Date(timeIntervalSince1970: 0)

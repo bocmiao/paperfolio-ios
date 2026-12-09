@@ -8,7 +8,7 @@ struct SettingsView: View {
     @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
     /// Read by `ScanCaptureSheet` to choose between Offscan's camera and Apple's scanner.
     @AppStorage("cameraMode") private var cameraMode: CameraMode = .flatly
-    /// Always show the edge editor for our camera and imported images.
+    /// Camera batches always open for adjustment. This preference applies to imports.
     @AppStorage("reviewEdgesAfterScan") private var reviewEdgesAfterScan = false
 
     @State private var lockToggle = false
@@ -108,12 +108,12 @@ struct SettingsView: View {
             .pickerStyle(.inline)
             .labelsHidden()
             .accessibilityIdentifier("settings.cameraModePicker")
-            Toggle("逐页确认裁边", isOn: $reviewEdgesAfterScan)
+            Toggle("导入图片时逐页确认裁边", isOn: $reviewEdgesAfterScan)
                 .accessibilityIdentifier("settings.reviewEdgesToggle")
         } header: {
             Text("Advanced")
         } footer: {
-            Text("关闭时，纸序相机和导入的图片会自动采用可靠边缘。其他图片仍逐页确认，保存后也可调整边缘。系统相机提供自己的裁边界面。")
+            Text("拍摄完成后会进入页面调整。从资料库导入图片时，开启此项可逐页检查，关闭后会自动采用可靠边缘。")
         }
     }
 

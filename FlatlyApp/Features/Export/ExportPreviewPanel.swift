@@ -3,43 +3,138 @@ import QuickLook
 
 /// The displayed files are the exact files handed to the share sheet or Files.
 struct ExportPreviewPanel: View {
-    let files: ExportedFiles
+    let files: MeasuredExport
     let share: () -> Void
     let save: () -> Void
     let close: () -> Void
-    @State private var sizeLabel = "正在读取大小…"
+    @State private var selectedFile: URL?
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(files.urls.count) 个文件 · \(sizeLabel)")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .padding(.horizontal).padding(.vertical, 8)
-                ExportQuickLook(urls: files.urls).frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("成品大小").font(.subheadline).foregroundStyle(.secondary)
+                    Text(MeasuredExport.sizeLabel(files.totalBytes))
+                        .font(.title.bold()).monospacedDigit()
+                        .accessibilityIdentifier("export.resultSize")
+                    Text("\(files.files.count) 个文件 · \(files.totalBytes.formatted()) 字节")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("export.resultBytes")
+                }
+                .padding(.horizontal).padding(.vertical, 10)
+                Divider()
+                if files.files.count == 1, let file = files.files.first {
+                    Text(file.url.lastPathComponent).font(.caption).lineLimit(2)
+                        .foregroundStyle(.secondary).padding(.horizontal).padding(.top, 8)
+                    ExportQuickLook(urls: [file.url])
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(files.files) { file in
+                        Button { selectedFile = file.url } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(file.url.lastPathComponent).lineLimit(2).foregroundStyle(.primary)
+                                    Text("\(MeasuredExport.sizeLabel(file.bytes)) · \(file.bytes.formatted()) 字节")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .quickLookPreview($selectedFile, in: files.urls)
+                }
+                Divider()
                 HStack {
-                    Button(action: save) { Label("存储到文件", systemImage: "folder") }
+                    Button(action: save) { Label("Save to Files", systemImage: "folder") }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("export.saveButton")
                     Spacer()
-                    Button(action: share) { Label("分享", systemImage: "square.and.arrow.up") }
+                    Button(action: share) { Label("Share", systemImage: "square.and.arrow.up") }
                         .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("export.shareButton")
                 }
                 .controlSize(.large).padding()
             }
             .navigationTitle("导出成品").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: close) } }
-            .task(id: files.id) {
-                let urls = files.urls
-                let total = await Task.detached(priority: .utility) { () -> Int64? in
-                    var size: Int64 = 0
-                    for url in urls {
-                        guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
-                        size += Int64(bytes)
-                    }
-                    return size
-                }.value
-                sizeLabel = total.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "大小未知"
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("返回", action: close).accessibilityIdentifier("export.reviewBack")
+                }
             }
         }
+    }
+}
+
+/// Closing the preview releases its files unless another presenter needs them.
+/// Completed shares can still be reading the files when the activity sheet closes.
+struct ExportResultPresenter: ViewModifier {
+    @Binding var result: MeasuredExport?
+    @State private var owner: MeasuredExport?
+    @State private var handoff: Destination?
+    @State private var shareFiles: MeasuredExport?
+    @State private var saveFiles: MeasuredExport?
+    @State private var savedTotal: Int64?
+    @State private var savedMessage: String?
+
+    private enum Destination { case share, files }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $result, onDismiss: finishPreview) { files in
+                ExportPreviewPanel(files: files, share: { leavePreview(for: .share) },
+                                   save: { leavePreview(for: .files) }, close: { result = nil })
+                    .onAppear { owner = files }
+            }
+            .sheet(item: $shareFiles) { files in
+                ShareSheet(items: files.urls) { completed in
+                    if !completed { ScanProcessor.removeTemporaryExport(files.urls) }
+                    shareFiles = nil
+                }
+                .presentationDetents([.medium, .large])
+                .ignoresSafeArea()
+            }
+            .sheet(item: $saveFiles, onDismiss: finishSave) { files in
+                DocumentExportPicker(urls: files.urls) { saved in
+                    if saved { savedTotal = files.totalBytes }
+                    saveFiles = nil
+                }
+                .ignoresSafeArea()
+                .onDisappear { discard(files) }
+            }
+            .alert("Saved to Files", isPresented: Binding(
+                get: { savedMessage != nil }, set: { if !$0 { savedMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(savedMessage ?? "") }
+    }
+
+    private func leavePreview(for destination: Destination) {
+        handoff = destination
+        result = nil
+    }
+
+    private func finishPreview() {
+        guard let files = owner else { return }
+        owner = nil
+        switch handoff {
+        case .share: shareFiles = files
+        case .files: saveFiles = files
+        case nil: discard(files)
+        }
+        handoff = nil
+    }
+
+    private func finishSave() {
+        if let bytes = savedTotal {
+            savedMessage = "已保存 \(MeasuredExport.sizeLabel(bytes))（\(bytes.formatted()) 字节）。"
+        }
+        savedTotal = nil
+    }
+
+    private func discard(_ files: MeasuredExport) {
+        Task.detached(priority: .utility) { ScanProcessor.removeTemporaryExport(files.urls) }
     }
 }
 

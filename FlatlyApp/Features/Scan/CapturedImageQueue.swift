@@ -14,6 +14,11 @@ final class CapturedImageQueue {
         self.imageAt = imageAt
     }
 
+    func image(at index: Int) -> CGImage? {
+        guard (0..<count).contains(index) else { return nil }
+        return imageAt?(index)
+    }
+
     /// The next image in capture order, or nil once all have been handed out.
     func next() -> Result<CGImage, CameraError>? {
         guard index < count, let imageAt else { return nil }

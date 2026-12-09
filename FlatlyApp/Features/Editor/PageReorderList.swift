@@ -7,19 +7,30 @@ struct PageReorderList: View {
     let onDelete: ([ScanPage]) -> Void
 
     @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 72
+    @State private var previewPage: ScanPage?
+    @State private var previewScale: CGFloat = 1
 
     var body: some View {
         List {
             ForEach(Array(pages.enumerated()), id: \.element.id) { offset, page in
-                HStack(spacing: 16) {
-                    PageImageView(page: page)
-                        .frame(width: thumbnailHeight * 0.75, height: thumbnailHeight)
-                        .accessibilityHidden(true)
-                    Text("Page \(offset + 1)")
-                        .font(.body)
-                    Spacer(minLength: 0)
+                Button {
+                    previewScale = 1
+                    previewPage = page
+                } label: {
+                    HStack(spacing: 16) {
+                        PageImageView(page: page)
+                            .frame(width: thumbnailHeight * 0.75, height: thumbnailHeight)
+                            .accessibilityHidden(true)
+                        Text("Page \(offset + 1)")
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.borderless)
+                .accessibilityHint("查看此页大图")
                 .accessibilityIdentifier("document.pageRow.\(offset + 1)")
             }
             .onMove(perform: onMove)
@@ -29,5 +40,18 @@ struct PageReorderList: View {
         }
         .environment(\.editMode, .constant(.active))
         .accessibilityIdentifier("document.pageList")
+        .sheet(item: $previewPage) { page in
+            NavigationStack {
+                ZoomablePageView(page: page, scale: $previewScale)
+                    .navigationTitle(Text("Page \(page.index + 1)"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { previewPage = nil }
+                                .accessibilityIdentifier("document.dismissReorderPreview")
+                        }
+                    }
+            }
+        }
     }
 }

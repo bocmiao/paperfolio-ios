@@ -10,16 +10,41 @@ struct ZoomablePageView: View {
     var showsFullImage = true
     @Binding var scale: CGFloat
 
-    @GestureState private var pinch: CGFloat = 1
+    var body: some View {
+        ZoomablePageCanvas(scale: $scale) {
+            PageImageView(page: page, kind: showsFullImage ? .processed : .thumb, maxDimension: showsFullImage ? 2000 : nil)
+        }
+        .accessibilityLabel(Text("Page \(page.index + 1)"))
+        .accessibilityIdentifier("editor.pageImage")
+    }
+}
 
-    private static let range: ClosedRange<CGFloat> = 1...5
+/// A staged scan can be inspected with the same pinch, pan and double-tap gestures as a saved page.
+struct ZoomableScanImage: View {
+    let image: CGImage
+    let label: String
+
+    @State private var scale: CGFloat = 1
+
+    var body: some View {
+        ZoomablePageCanvas(scale: $scale) {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+        }
+        .accessibilityLabel(Text(verbatim: label))
+    }
+}
+
+private struct ZoomablePageCanvas<Content: View>: View {
+    @Binding var scale: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    @GestureState private var pinch: CGFloat = 1
 
     var body: some View {
         GeometryReader { geo in
             let effective = clamp(scale * pinch)
             ScrollView([.horizontal, .vertical], showsIndicators: effective > 1.01) {
-                // One view for both sizes, so its state carries over when the kind changes.
-                PageImageView(page: page, kind: showsFullImage ? .processed : .thumb, maxDimension: showsFullImage ? 2000 : nil)
+                content()
                     .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
                     .padding()
                     .frame(width: geo.size.width * effective, height: geo.size.height * effective)
@@ -36,7 +61,6 @@ struct ZoomablePageView: View {
         }
         .background(Color(.systemGroupedBackground))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Page \(page.index + 1)"))
         .accessibilityAddTraits(.isImage)
         .accessibilityZoomAction { action in
             switch action.direction {
@@ -45,10 +69,9 @@ struct ZoomablePageView: View {
             @unknown default: break
             }
         }
-        .accessibilityIdentifier("editor.pageImage")
     }
 
     private func clamp(_ value: CGFloat) -> CGFloat {
-        min(max(value, Self.range.lowerBound), Self.range.upperBound)
+        min(max(value, 1), 5)
     }
 }

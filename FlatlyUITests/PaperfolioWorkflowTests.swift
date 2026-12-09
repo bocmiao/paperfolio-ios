@@ -53,6 +53,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let pdf = app.buttons["export.format.pdf"]
         XCTAssertTrue(pdf.waitForExistence(timeout: 30))
         pdf.tap()
+        reveal(app.switches["export.searchablePDF"], in: app)
         XCTAssertEqual(app.switches["export.searchablePDF"].value as? String, "0")
         capture(app, name: "13-A-导出格式")
         app.buttons["export.doneButton"].tap()
@@ -76,23 +77,23 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(png.isSelected)
         XCTAssertFalse(app.switches["export.searchablePDF"].exists)
         XCTAssertFalse(app.buttons["export.advancedOptions"].exists)
+        let compact = app.segmentedControls["export.pngResolution"].buttons["小文件"]
+        reveal(compact, in: app)
+        compact.tap()
+        XCTAssertTrue(compact.isSelected)
+        capture(app, name: "17-A-导出压缩选择")
         let action = app.buttons["export.actionButton"]
         XCTAssertEqual(action.label, "导出 PNG")
         action.tap()
-        let destinations = app.sheets["导出 PNG"]
-        XCTAssertTrue(destinations.buttons.matching(identifier: "export.saveButton").firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(destinations.buttons.matching(identifier: "export.shareButton").firstMatch.exists)
-        let cancel = destinations.buttons["取消"].firstMatch
-        if cancel.exists {
-            cancel.tap()
-        } else {
-            // iOS also presents this dialog as an anchored popover with a dismissible backdrop.
-            let backdrop = app.otherElements["PopoverDismissRegion"].firstMatch
-            XCTAssertTrue(backdrop.waitForExistence(timeout: 5))
-            backdrop.tap()
-        }
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: destinations)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed)
+        let size = app.staticTexts["export.resultSize"]
+        XCTAssertTrue(size.waitForExistence(timeout: 30))
+        XCTAssertFalse(size.label.isEmpty)
+        XCTAssertTrue(app.staticTexts["export.resultBytes"].label.contains("字节"))
+        XCTAssertTrue(app.buttons["export.saveButton"].exists)
+        XCTAssertTrue(app.buttons["export.shareButton"].exists)
+        capture(app, name: "18-A-导出实际大小")
+        app.buttons["export.reviewBack"].tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
         app.buttons["export.doneButton"].tap()
         app.buttons["document.exportButton"].tap()
         XCTAssertTrue(pdf.waitForExistence(timeout: 10))
@@ -197,6 +198,28 @@ final class PaperfolioWorkflowTests: XCTestCase {
         }
     }
 
+    @MainActor func testPageCanBeInspectedWhileReordering() {
+        let app = launch(samples: true)
+        firstSampleCard(in: app).tap()
+        let more = app.buttons["document.moreMenu"]
+        XCTAssertTrue(more.waitForExistence(timeout: 12))
+        more.tap()
+        let reorder = app.buttons["document.editPagesMenuItem"]
+        XCTAssertTrue(reorder.waitForExistence(timeout: 10))
+        reorder.tap()
+        let row = app.buttons["document.pageRow.1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let close = app.buttons["document.dismissReorderPreview"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        let image = app.descendants(matching: .any).matching(identifier: "editor.pageImage").firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 10))
+        close.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        app.buttons["document.doneEditingButton"].tap()
+        XCTAssertTrue(app.buttons["document.pageCard.1"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testDetailShortcutsAtAccessibilityTextSize() {
         let app = launch(samples: true, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         firstSampleCard(in: app).tap()
@@ -235,12 +258,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         }
         chooseQuality("compact", "1600")
         let mode = app.descendants(matching: .any).matching(identifier: "camera.auto").firstMatch
-        let originalValue = mode.value as? String
-        XCTAssertNotNil(originalValue)
-        mode.tap()
-        XCTAssertNotEqual(mode.value as? String, originalValue)
-        mode.tap()
-        XCTAssertEqual(mode.value as? String, originalValue)
+        XCTAssertEqual(mode.value as? String, "0")
         let shutter = app.buttons["camera.shutter"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: shutter)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
@@ -257,11 +275,97 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let twoPages = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "2"), object: thumbnail)
         XCTAssertEqual(XCTWaiter.wait(for: [twoPages], timeout: 15), .completed)
         done.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: "corner.topLeft").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 20))
+        let initial = handle.value as? String
+        XCTAssertNotNil(initial)
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 24, dy: 30)))
+        let adjusted = handle.value as? String
+        XCTAssertNotEqual(initial, adjusted)
+        capture(app, name: "17-拍后逐页调整边界")
+        app.buttons["scan.review.page.2"].tap()
+        XCTAssertTrue(app.buttons["scan.review.page.2"].isSelected)
+        XCTAssertTrue(handle.waitForExistence(timeout: 15))
+        app.buttons["scan.review.previous"].tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 15))
+        XCTAssertEqual(handle.value as? String, adjusted)
+        app.buttons["scan.review.back"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        done.tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 15))
+        XCTAssertEqual(handle.value as? String, adjusted, "继续拍摄应保留已经调整的四角。")
+        app.segmentedControls["scan.review.mode"].buttons["成品预览"].tap()
+        let proof = app.descendants(matching: .any).matching(identifier: "scan.review.proof").firstMatch
+        XCTAssertTrue(proof.waitForExistence(timeout: 20))
+        XCTAssertGreaterThan(proof.frame.width, app.frame.width * 0.7)
+        XCTAssertGreaterThan(proof.frame.height, app.frame.height * 0.35)
+        capture(app, name: "18-扫描成品整页预览")
+        app.buttons["scan.review.save"].tap()
         XCTAssertTrue(app.buttons["document.pageCard.2"].waitForExistence(timeout: 35))
+        XCTAssertFalse(app.buttons["document.pageCard.3"].exists)
     }
 }
 
 extension PaperfolioWorkflowTests {
+
+    @MainActor func testSystemScanReviewCanDiscardWithoutCreatingADocument() {
+        let app = launch(samples: false, arguments: ["-cameraMode", "apple"])
+        app.buttons["library.scanButton"].tap()
+        let sample = app.buttons["scan.useSample"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 12))
+        sample.tap()
+        let handle = app.descendants(matching: .any).matching(identifier: "corner.topLeft").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["scan.review.fullFrame"].isEnabled)
+        app.buttons["scan.review.cancel"].tap()
+        app.buttons["scan.review.discard"].tap()
+        XCTAssertTrue(app.buttons["library.empty.importPhotos"].waitForExistence(timeout: 12))
+    }
+
+    @MainActor func testOptInAutomaticShutterTakesOneSteadyPageAndPreviewsBothOriginals() {
+        let app = launch(samples: true)
+        _ = firstSampleCard(in: app)
+        let scanner = app.buttons["library.scanButton"]
+        scanner.tap()
+        let mode = app.switches["camera.auto"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 15))
+        XCTAssertEqual(mode.value as? String, "0")
+        let viewfinder = app.descendants(matching: .any).matching(identifier: "camera.viewfinder").firstMatch
+        let outlinesPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已检测到文档"), object: viewfinder)
+        XCTAssertEqual(XCTWaiter.wait(for: [outlinesPage], timeout: 15), .completed)
+        let pages = app.buttons["camera.thumbnail"]
+        func expectPageCount(_ count: Int, within timeout: Double, inverted: Bool = false) {
+            let hasCount = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", String(count)), object: pages)
+            hasCount.isInverted = inverted
+            XCTAssertEqual(XCTWaiter.wait(for: [hasCount], timeout: timeout), .completed)
+        }
+        expectPageCount(1, within: 2, inverted: true)
+        mode.tap()
+        expectPageCount(1, within: 10)
+        expectPageCount(2, within: 3, inverted: true)
+        app.buttons["camera.shutter"].tap()
+        expectPageCount(2, within: 10)
+        pages.tap()
+        let last = app.descendants(matching: .any).matching(identifier: "camera.pages.image.2").firstMatch
+        let first = app.descendants(matching: .any).matching(identifier: "camera.pages.image.1").firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 20))
+        XCTAssertGreaterThan(last.frame.width, app.frame.width * 0.7)
+        XCTAssertGreaterThan(last.frame.height, app.frame.height * 0.35)
+        app.buttons["camera.pages.select.1"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        capture(app, name: "16-拍摄原图与逐页预览")
+        first.swipeLeft()
+        XCTAssertTrue(last.waitForExistence(timeout: 10))
+        app.buttons["camera.pages.keepScanning"].tap()
+        app.buttons["camera.cancel"].tap()
+        app.buttons["camera.discardAll"].tap()
+        XCTAssertTrue(scanner.waitForExistence(timeout: 10))
+        scanner.tap()
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        XCTAssertEqual(mode.value as? String, "1", "拍摄模式应在重开相机后保留。")
+    }
+
     @MainActor func testOfficeDraftCanBeKeptDiscardedAndSaved() {
         let app = launch(samples: true)
         firstSampleCard(in: app).tap()

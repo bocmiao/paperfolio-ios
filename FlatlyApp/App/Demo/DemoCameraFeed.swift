@@ -13,9 +13,8 @@ import FlatlyCore
 /// The still is a demo letter photographed on a desk (`DemoDeskPhoto`, 1500×2000, upright in
 /// portrait). `DocumentDetector.detectLive` runs on it once (falling back to the sheet's known
 /// corners should Vision find nothing), and ~9 frames a second go through a real
-/// `QuadStabilityTracker`, so the normal outline and stability ring appear. Like an unsteady hand,
-/// the steady period restarts before it completes, so auto-capture never fires on its own and
-/// screenshots show the ring filling instead of racing a capture; the shutter delivers the still's
+/// `QuadStabilityTracker`, so the normal outline and stability ring appear. It holds one sheet
+/// steady: opting into automatic capture takes exactly one photo. The shutter delivers the still's
 /// JPEG (`photoData`), which `CameraPageQueue` stages with the sheet's known corners
 /// (`DemoDeskPhoto.sheetQuad`). Portrait only: the outline is computed for the upright portrait still.
 @MainActor
@@ -35,8 +34,6 @@ final class DemoCameraFeed {
     static let sensorSize = CGSize(width: DemoDeskPhoto.size.height, height: DemoDeskPhoto.size.width)
     /// About 9 analysed frames a second, like the camera pipeline.
     private static let frameInterval: Duration = .milliseconds(110)
-    /// Steady time after which the tracker starts over (auto-capture needs 0.9 s).
-    private static let steadyRestart: TimeInterval = 0.8
 
     /// Shown in place of the camera preview; nil until `prepare()` has made it.
     private(set) var still: CGImage?
@@ -106,10 +103,6 @@ final class DemoCameraFeed {
 
     private func publishFrame(quad: Quadrilateral) {
         let now = Date()
-        if let since = tracker.steadySince, now.timeIntervalSince(since) >= Self.steadyRestart {
-            // The hand moved a little: the outline stays, the steady period starts over.
-            tracker.reset()
-        }
         tracker.update(with: quad, at: now)
         continuation.yield(LiveDetectionUpdate(
             quad: tracker.smoothedQuad,

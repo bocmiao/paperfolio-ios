@@ -34,7 +34,7 @@ final class CameraController {
     /// Why the session is paused right now (interrupted or failed); nil while it runs normally.
     private(set) var interruption: CameraInterruption?
     var flashMode: CameraFlashMode = .auto
-    var isAutoCaptureEnabled = true
+    private(set) var isAutoCaptureEnabled = false
     /// The scene is inactive or a sheet or dialog covers the camera. All three shutter paths
     /// pause together until the live view is available again.
     private(set) var isAutoCapturePaused = false
@@ -154,7 +154,20 @@ final class CameraController {
     func setAutoCapturePaused(_ paused: Bool) {
         guard paused != isAutoCapturePaused else { return }
         isAutoCapturePaused = paused
+        missingSince = nil
         guard !paused else { return }
+        requireFreshSteadyPeriod()
+    }
+
+    func setAutoCaptureEnabled(_ enabled: Bool) {
+        guard enabled != isAutoCaptureEnabled else { return }
+        isAutoCaptureEnabled = enabled
+        // Frames from manual mode must not trip the shutter as the switch is tapped.
+        if enabled { requireFreshSteadyPeriod() }
+    }
+
+    private func requireFreshSteadyPeriod() {
+        guard status == .running else { return }
         cooldownUntil = max(cooldownUntil, Date().addingTimeInterval(Self.cooldown))
         #if DEBUG
         if let demo {
@@ -169,6 +182,8 @@ final class CameraController {
         guard orientation != self.orientation else { return }
         self.orientation = orientation
         detection = nil
+        missingSince = nil
+        capturedQuad = nil
         #if DEBUG
         if let demo {
             demo.setOrientation(orientation)
@@ -246,6 +261,8 @@ final class CameraController {
                 let data = try await pipeline.capturePhoto(flashMode: flash, rotationAngle: angle)
                 onPhoto?(data)
             } catch {
+                capturedQuad = nil
+                isAwaitingNextPage = false
                 onError?(error)
             }
         }
@@ -294,15 +311,16 @@ final class CameraController {
         detection = update
         guard update.orientation == orientation else { return }
         let now = Date()
-        if isAwaitingNextPage { updateRearm(with: update.quad, at: now) }
-        if isAutoCaptureEnabled, !isAutoCapturePaused, !isAwaitingNextPage, update.isStable, now >= cooldownUntil {
+        guard !isAutoCapturePaused else { return }
+        if isAwaitingNextPage { updateRearm(with: update, at: now) }
+        if isAutoCaptureEnabled, !isAwaitingNextPage, update.isStable, now >= cooldownUntil {
             takePhoto()
         }
     }
 
     /// Re-arms auto-capture once the captured sheet moved away or has been gone for `rearmGap`.
-    private func updateRearm(with quad: Quadrilateral?, at now: Date) {
-        guard let quad else {
+    private func updateRearm(with update: LiveDetectionUpdate, at now: Date) {
+        guard let quad = update.quad else {
             if let missingSince {
                 if now.timeIntervalSince(missingSince) >= Self.rearmGap { isAwaitingNextPage = false }
             } else {
@@ -312,9 +330,12 @@ final class CameraController {
         }
         missingSince = nil
         guard let capturedQuad else {
-            isAwaitingNextPage = false
+            // Device rotation changed the coordinate system. Track the sheet in the new frame.
+            self.capturedQuad = quad
             return
         }
+        // A bump followed by a return to the original position is still the same page.
+        guard update.isStable else { return }
         let moved = zip(quad.corners, capturedQuad.corners).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0
         if moved > Self.rearmDistance { isAwaitingNextPage = false }
     }

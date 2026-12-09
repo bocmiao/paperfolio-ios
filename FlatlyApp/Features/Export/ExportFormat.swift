@@ -22,6 +22,19 @@ enum ExportFormat: String, CaseIterable, Identifiable {
     }
 }
 
+/// PNG uses lossless encoding at the chosen pixel dimensions.
+enum PNGExportResolution: String, CaseIterable, Sendable {
+    case original, standard, compact
+
+    var maxPixelDimension: Int? {
+        switch self {
+        case .original: nil
+        case .standard: 2800
+        case .compact: 1600
+        }
+    }
+}
+
 /// Only an explicit searchable PDF request may run recognition or embed stored text.
 enum PDFTextLayerMode: Sendable {
     case imageOnly, searchable

@@ -346,14 +346,14 @@ final class ScreenshotTests: XCTestCase {
     }
 
     /// The simulator has no camera; with the demo library the Offscan camera runs on a demo still
-    /// (`DemoCameraFeed`): a letter on a desk with the live outline and the stability ring.
+    /// (`DemoCameraFeed`): a letter on a desk with its live outline in manual mode.
     @MainActor
     func test15Camera() throws {
         let app = launch()
         waitForLibrary(app)
         tap("library.scanButton", in: app)
         let outlined = detectedViewfinder(in: app).waitForExistence(timeout: timeout)
-        capture("15-camera", in: app, after: ["camera.viewfinder"])
+        capture("15-camera", in: app, after: ["camera.viewfinder", "camera.auto"])
         XCTAssertTrue(outlined, "The camera should outline the demo sheet.")
         XCTAssertFalse(element(id: "scan.unavailable", in: app).exists, "The demo feed should replace “Camera Not Available”.")
     }
@@ -367,13 +367,12 @@ final class ScreenshotTests: XCTestCase {
         let outlined = detectedViewfinder(in: app).waitForExistence(timeout: timeout)
         tap("camera.shutter", in: app)
         tap("camera.thumbnail", in: app)
-        capture("26-scanned-pages", in: app, after: ["camera.pages.keepScanning", "camera.pages.finish"])
+        capture("26-scanned-pages", in: app, after: ["camera.pages.image.1", "camera.pages.keepScanning", "camera.pages.finish"])
         XCTAssertTrue(outlined, "The camera should outline the demo sheet.")
-        XCTAssertTrue(element(id: "camera.pages.delete", in: app).exists, "The sheet should list the captured page.")
+        XCTAssertTrue(element(id: "camera.pages.delete", in: app).exists, "The current photo should be removable from its full-page preview.")
     }
 
-    /// Finish on the Scanned Pages sheet saves the scan and closes the camera. The demo detection
-    /// is a segmentation, so the page is accepted without the corner review. No screenshot.
+    /// Finishing from the camera gallery opens the same editable review before saving.
     @MainActor
     func test15cCameraFinishFromPagesSheet() throws {
         let app = launch()
@@ -387,8 +386,10 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(XCTWaiter().wait(for: [finishReady], timeout: timeout) == .completed,
                       "The Scanned Pages sheet should offer Finish once the page is processed.")
         finish.tap()
-        XCTAssertTrue(waitForDisappearance(of: element(id: "camera.viewfinder", in: app), timeout: timeout),
-                      "Finish should save the scan and close the camera.")
+        let handle = element(id: "corner.topLeft", in: app)
+        XCTAssertTrue(handle.waitForExistence(timeout: timeout), "Even a reliable detection must open for adjustment.")
+        tap("scan.review.save", in: app)
+        XCTAssertTrue(element(id: "document.pageCard.1", in: app).waitForExistence(timeout: timeout))
     }
 
     @MainActor

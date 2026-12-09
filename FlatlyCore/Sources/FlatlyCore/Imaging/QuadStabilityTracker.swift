@@ -25,6 +25,8 @@ public struct QuadStabilityTracker: Sendable {
     public private(set) var smoothedQuad: Quadrilateral?
     /// When the current steady period started.
     public private(set) var steadySince: Date?
+    private var steadyAnchor: Quadrilateral?
+    private var lastFrame: Date?
     private var lastDetection: Date?
     /// The most recent frame contained a convex sheet.
     private var latestHadDetection = false
@@ -61,11 +63,17 @@ public struct QuadStabilityTracker: Sendable {
 
     /// Records a detection result.
     public mutating func update(with quad: Quadrilateral?, at now: Date) {
+        // A suspended or stalled video stream cannot establish that the page stayed still.
+        if let lastFrame, now.timeIntervalSince(lastFrame) > max(requiredDuration, dropoutGrace) {
+            reset()
+        }
+        lastFrame = now
         guard let quad, quad.isConvex else {
             latestHadDetection = false
             if let last = lastDetection, now.timeIntervalSince(last) > dropoutGrace {
                 smoothedQuad = nil
                 steadySince = nil
+                steadyAnchor = nil
             }
             return
         }
@@ -74,12 +82,16 @@ public struct QuadStabilityTracker: Sendable {
         guard let current = smoothedQuad else {
             smoothedQuad = quad
             steadySince = now
+            steadyAnchor = quad
             return
         }
-        if Self.maxCornerDistance(current, quad) > tolerance {
+        // Comparing with the start as well as the moving average catches a slow pan.
+        if Self.maxCornerDistance(steadyAnchor ?? current, quad) > tolerance
+            || Self.maxCornerDistance(current, quad) > tolerance {
             // Moved: follow quickly, restart the steady period.
             smoothedQuad = Self.blend(current, quad, weight: 0.6)
             steadySince = now
+            steadyAnchor = quad
         } else {
             smoothedQuad = Self.blend(current, quad, weight: 0.3)
             if steadySince == nil { steadySince = now }
@@ -90,6 +102,8 @@ public struct QuadStabilityTracker: Sendable {
     public mutating func reset() {
         smoothedQuad = nil
         steadySince = nil
+        steadyAnchor = nil
+        lastFrame = nil
         lastDetection = nil
         latestHadDetection = false
     }

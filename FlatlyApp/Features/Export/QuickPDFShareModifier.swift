@@ -1,10 +1,8 @@
 import SwiftUI
 import FlatlyCore
 
-/// One-tap "Share PDF": when `documentIDs` is set, builds each document's PDF with the last-used
-/// export settings (`exportPageSize`, `exportCompression`), one after another behind a cancellable
-/// progress overlay ("Exporting 2 of 3…"), then presents one share sheet with all of them. The
-/// binding is reset immediately, so it can be set again. A failure aborts the batch.
+/// The library shortcut offers a quality choice for the batch, then builds each PDF once and
+/// presents the measured files together. A failure aborts the batch.
 /// Apply with `.quickPDFShare(documentID: $id)` or `.quickPDFShare(documentIDs: $ids)`.
 struct QuickPDFShareModifier: ViewModifier {
     @Binding var documentIDs: [UUID]
@@ -15,22 +13,24 @@ struct QuickPDFShareModifier: ViewModifier {
 
     @State private var exportTask: Task<Void, Never>?
     @State private var exportLabel: LocalizedStringKey = "Exporting…"
-    @State private var shareFiles: ExportedFiles?
+    @State private var result: MeasuredExport?
+    @State private var pendingIDs: [UUID] = []
+    @State private var chooseCompression = false
     @State private var errorMessage: String?
 
     func body(content: Content) -> some View {
         content
             .progressOverlay(exportTask != nil, label: exportLabel, onCancel: cancelExport)
-            // Shared files stay until the document is deleted or the next launch:
-            // AirDrop (which can continue after the sheet closes) and Copy may still read them.
-            .sheet(item: $shareFiles) { files in
-                ShareSheet(items: files.urls) { completed in
-                    if !completed { ScanProcessor.removeTemporaryExport(files.urls) }
-                    shareFiles = nil
+            .modifier(ExportResultPresenter(result: $result))
+            .confirmationDialog("PDF 压缩质量", isPresented: $chooseCompression, titleVisibility: .visible) {
+                ForEach(CompressionLevel.allCases, id: \.self) { level in
+                    Button(level.displayName) {
+                        compression = level
+                        start(documentIDs: pendingIDs, compression: level)
+                    }
                 }
-                    .presentationDetents([.medium, .large])
-                    .ignoresSafeArea()
-            }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("上次使用：\(compression.displayName)") }
             .alert(
                 Text("Export Failed"),
                 isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -42,17 +42,18 @@ struct QuickPDFShareModifier: ViewModifier {
             .onChange(of: documentIDs) { _, ids in
                 guard !ids.isEmpty else { return }
                 documentIDs = []
-                start(documentIDs: ids)
+                pendingIDs = ids
+                chooseCompression = true
             }
             // Leaving the screen (e.g. the back button, which the overlay doesn't cover) abandons
             // the export: nobody is left to see its share sheet.
             .onDisappear { cancelExport() }
     }
 
-    private func start(documentIDs ids: [UUID]) {
+    private func start(documentIDs ids: [UUID], compression: CompressionLevel) {
         let services = services
         guard exportTask == nil, ids.contains(where: { services.store.document(id: $0)?.pages.isEmpty == false }) else { return }
-        let pageSize = pageSize, compression = compression
+        let pageSize = pageSize
         exportLabel = "Exporting…"
         exportTask = Task {
             var urls: [URL] = []
@@ -69,9 +70,10 @@ struct QuickPDFShareModifier: ViewModifier {
                     exportLabel = progress
                     urls += try await ExportService.export(request, services: services)
                 }
+                let measured = urls.isEmpty ? nil : try await MeasuredExport.measure(urls)
                 try Task.checkCancellation()
                 exportTask = nil
-                if !urls.isEmpty { shareFiles = ExportedFiles(urls: urls) }
+                result = measured
             } catch {
                 ScanProcessor.removeTemporaryExport(urls)
                 // A cancelled export was already cleared by `cancelExport`.

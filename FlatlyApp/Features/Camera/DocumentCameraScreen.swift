@@ -35,7 +35,7 @@ struct DocumentCameraScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
 
-    @AppStorage("autoCapture") private var autoCapture = true
+    @AppStorage("autoCapture") private var autoCapture = false
     @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
     @AppStorage("cameraFlash") private var flashMode: CameraFlashMode = .auto
     @State private var flashOpacity = 0.0
@@ -103,7 +103,7 @@ struct DocumentCameraScreen: View {
             }
         }
         .task {
-            controller.isAutoCaptureEnabled = autoCapture
+            controller.setAutoCaptureEnabled(autoCapture)
             controller.flashMode = flashMode
             if isCameraAllowed { await controller.start() }
         }
@@ -132,7 +132,7 @@ struct DocumentCameraScreen: View {
             detectionAnnouncementTask?.cancel()
             controller.stop()
         }
-        .onChange(of: autoCapture) { _, enabled in controller.isAutoCaptureEnabled = enabled }
+        .onChange(of: autoCapture) { _, enabled in controller.setAutoCaptureEnabled(enabled) }
         .onChange(of: flashMode) { _, mode in controller.flashMode = mode }
         .onChange(of: controller.captureCount) { didCapture() }
         .onChange(of: pages.lastAddedID) { _, id in
@@ -170,7 +170,7 @@ struct DocumentCameraScreen: View {
                 onDelete: onDelete,
                 onFinish: requestFinishFromPagesSheet
             )
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.large])
             .presentationBackground(Color(uiColor: .systemGroupedBackground))
         }
         .sheet(isPresented: $isAlbumPresented, onDismiss: importAlbumSelection) {
@@ -194,6 +194,7 @@ struct DocumentCameraScreen: View {
                         VStack(spacing: 6) {
                             topBar
                             hintRow
+                            autoCaptureToggle
                             qualityControl(stacked: true)
                             bottomBar
                         }
@@ -207,6 +208,7 @@ struct DocumentCameraScreen: View {
                         topBar
                         viewfinder.frame(height: geo.size.height * 0.40)
                         hintRow
+                        autoCaptureToggle
                         qualityControl(stacked: true)
                         bottomBar
                     }
@@ -217,6 +219,7 @@ struct DocumentCameraScreen: View {
                     topBar
                     viewfinder
                     hintRow
+                    autoCaptureToggle
                     qualityControl(stacked: false)
                     bottomBar
                 }
@@ -264,7 +267,6 @@ struct DocumentCameraScreen: View {
                         .padding(10)
                         .allowsHitTesting(false)
                 }
-                .overlay(alignment: .topTrailing) { autoCaptureButton.padding(3) }
                 .overlay {
                     Color.white.opacity(flashOpacity).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -322,7 +324,7 @@ struct DocumentCameraScreen: View {
         }
         if controller.isAutoCaptureEnabled && controller.isAwaitingNextPage { return Text("Show the next page") }
         if detection.isTooSmall { return Text("Move closer") }
-        if !controller.isAutoCaptureEnabled { return Text("Document detected") }
+        if !controller.isAutoCaptureEnabled { return Text("边界已识别，按快门拍摄") }
         return Text("Hold steady…")
     }
 
@@ -359,7 +361,7 @@ struct DocumentCameraScreen: View {
                 if pages.count > 0 {
                     Button(action: onDone) {
                         HStack(spacing: 3) {
-                            Text("继续")
+                            Text("完成拍摄")
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                         }
                         .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
@@ -401,23 +403,19 @@ struct DocumentCameraScreen: View {
         .padding(.vertical, 3)
     }
 
-    private var autoCaptureButton: some View {
-        Button { autoCapture.toggle() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: autoCapture ? "viewfinder" : "hand.tap")
-                autoCapture ? Text("Auto") : Text("Manual")
+    private var autoCaptureToggle: some View {
+        Toggle(isOn: Binding(
+            get: { autoCapture },
+            set: { enabled in
+                controller.setAutoCaptureEnabled(enabled)
+                autoCapture = enabled
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(.black.opacity(0.74), in: Capsule())
-            .contentShape(Rectangle())
+        )) {
+            Label("识别边界后自动拍摄", systemImage: "viewfinder")
+                .font(.subheadline.weight(.semibold))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Auto-capture"))
-        .accessibilityValue(Text(autoCapture ? "On" : "Off"))
-        .accessibilityAddTraits(.isToggle)
+        .toggleStyle(.switch)
+        .frame(minHeight: 44)
         .accessibilityHint(Text("Takes the photo automatically when the document is held steady."))
         .accessibilityIdentifier("camera.auto")
     }

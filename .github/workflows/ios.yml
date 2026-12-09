@@ -32,8 +32,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify-ios.yml
+    with:
+      runner: ${{ inputs.runner }}
+
   package:
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    needs: verify
+    if: inputs.mode != 'verify'
+    runs-on: macos-26-intel
     timeout-minutes: 110
     env:
       BUNDLE_ID_PREFIX: ${{ vars.IOS_BUNDLE_ID || 'app.paperfolio.scanner' }}
@@ -92,23 +99,17 @@ jobs:
           done
           bundle config set --local path "$RUNNER_TEMP/ship-gems"
           bundle install --jobs 4 --retry 2
-          bundle exec fastlane ios preflight
+          umask 077
+          if ! bundle exec fastlane ios preflight > "$RUNNER_TEMP/paperfolio-preflight.log" 2>&1; then
+            echo "::error::App Store Connect preflight failed. Check the build number, internal group and API access."
+            exit 1
+          fi
 
-      - name: Compile for iPhone and run Apple platform tests
-        uses: ./.github/actions/verify-ios
+      - name: Archive this verified commit
+        uses: ./.github/actions/package-ios
         with:
-          signed-archive: ${{ inputs.mode != 'verify' && 'true' || 'false' }}
           team-id: ${{ secrets.APPLE_TEAM_ID }}
           artifact-cert: ${{ vars.PAPERFOLIO_ARTIFACT_CERT }}
-
-      - name: Save unsigned build and test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: paperfolio-verify-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ github.event.repository.private == true && 'evidence/' || format('{0}/paperfolio-public-evidence', runner.temp) }}
-          retention-days: 14
-          if-no-files-found: ignore
 
       - name: Upload and confirm the exact build in the internal group
         if: inputs.mode == 'testflight'
@@ -116,7 +117,12 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
-        run: bundle exec fastlane ios internal
+        run: |
+          umask 077
+          if ! bundle exec fastlane ios internal > "$RUNNER_TEMP/paperfolio-upload.log" 2>&1; then
+            echo "::error::Internal distribution failed. Check this build in App Store Connect before retrying an upload."
+            exit 1
+          fi
 
       - name: Remove temporary signing material
         if: always() && inputs.mode != 'verify'

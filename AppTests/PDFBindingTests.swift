@@ -116,6 +116,60 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(preview.height, 300)
     }
 
+    @MainActor func testCameraReviewRetriesTheWholeDraftInOrderAndKeepsItsOriginals() async throws {
+        let services = try AppServices.makeEphemeral()
+        let store = services.store.imageStore
+        defer { try? FileManager.default.removeItem(at: store.rootDirectory) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 600, height: 300), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 600, height: 300))
+        }.cgImage)
+        let pages = CameraPageQueue()
+        pages.addSystemPages(CapturedImageQueue(count: 2) { _ in image }, processor: services.processor)
+        let first = await pages.page(at: 0)
+        let second = await pages.page(at: 1)
+        let a = try XCTUnwrap(first), b = try XCTUnwrap(second)
+        let original = try store.read(for: a.id, kind: .source)
+        let restored = try store.read(for: b.id, kind: .source)
+        XCTAssertEqual(a.detection.quad, .fullFrame)
+        let quad = Quadrilateral(topLeft: CGPoint(x: 0.2, y: 0.8), topRight: CGPoint(x: 0.8, y: 0.8),
+                                 bottomRight: CGPoint(x: 0.8, y: 0.2), bottomLeft: CGPoint(x: 0.2, y: 0.2))
+        let draft = CaptureReviewDraft()
+        draft.outlines[pages.shots[0].id] = quad
+        let target = services.store.createDocument(title: "已有文稿")
+        var published = 0
+        func save() -> Task<Void, Never>? {
+            draft.save(pages, quality: .standard, services: services, target: target) { result in
+                XCTAssertEqual(result.id, target.id)
+                published += 1
+            }
+        }
+        // Simulate an unreadable second source after the first page has rendered.
+        try store.write(Data([0]), for: b.id, kind: .source)
+        let failedAttempt = try XCTUnwrap(save())
+        XCTAssertNil(save())
+        await failedAttempt.value
+        XCTAssertEqual(published, 0)
+        XCTAssertTrue(target.pages.isEmpty)
+        XCTAssertEqual(draft.selection, pages.shots[1].id)
+        XCTAssertNotNil(draft.error)
+        try store.write(restored, for: b.id, kind: .source)
+        let retry = try XCTUnwrap(save())
+        await retry.value
+        XCTAssertEqual(published, 1)
+        XCTAssertNil(save())
+        let ordered = target.orderedPages
+        XCTAssertEqual(ordered.map(\.id), [a.id, b.id])
+        XCTAssertEqual(ordered.map(\.detectedQuad), [quad, .fullFrame])
+        XCTAssertTrue(ordered.allSatisfy { $0.hasSource && $0.ocr == nil })
+        XCTAssertEqual(try store.read(for: a.id, kind: .source), original)
+        let preview = try await services.processor.previewScan(pageID: a.id, quad: quad)
+        XCTAssertEqual(preview.width, ordered[0].widthPx)
+        XCTAssertEqual(preview.height, ordered[0].heightPx)
+    }
+
     @MainActor func testSystemCameraQueuesPagesLazilyAndReportsFailedPages() throws {
         let fixture = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in }.cgImage)
         var requested: [Int] = []
@@ -159,6 +213,24 @@ final class PDFBindingTests: XCTestCase {
             let image = try ImageCodec().decode(data)
             XCTAssertEqual(image.width, Int(size.width))
             XCTAssertEqual(image.height, Int(size.height))
+        }
+        let receipt = try await MeasuredExport.measure(urls)
+        let bytes = try urls.map { Int64(try Data(contentsOf: $0).count) }
+        XCTAssertEqual(receipt.urls, urls)
+        XCTAssertEqual(receipt.files.map(\.bytes), bytes)
+        XCTAssertEqual(receipt.totalBytes, bytes.reduce(0, +))
+        let smallPNG = try await processor.exportImages(pageIDs: ids, compression: .low, asPNG: true,
+                                                        pngResolution: .compact, title: "小尺寸 PNG")
+        defer { ScanProcessor.removeTemporaryExport(smallPNG) }
+        let firstSmall = try ImageCodec().decode(contentsOf: smallPNG[0])
+        let secondSmall = try ImageCodec().decode(contentsOf: smallPNG[1])
+        XCTAssertEqual(firstSmall.width, 1600)
+        XCTAssertEqual(secondSmall.width, 800, "A small page must not be enlarged.")
+        do {
+            _ = try await MeasuredExport.measure([urls[1], root.appendingPathComponent("missing.png")])
+            XCTFail("A partial result must not be shown as a measured batch.")
+        } catch {
+            XCTAssertFalse(error is CancellationError)
         }
         let jpeg = try await processor.exportImages(pageIDs: [ids[0]], compression: .high, asPNG: false, title: "压缩件")
         defer { ScanProcessor.removeTemporaryExport(jpeg) }

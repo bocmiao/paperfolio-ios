@@ -1,28 +1,18 @@
 import SwiftUI
 import FlatlyCore
 
-/// Offscan's camera path of `ScanCaptureSheet`: `DocumentCameraScreen` → on Done, pages whose sheet
-/// was found by segmentation on the full-resolution still are corrected directly; the others (or
-/// all of them with the "Review edges after scanning" setting) are reviewed in `StagedPageReview`
-/// (corner editor pre-filled with the detection, "Use All" for long batches) → `finishImport` →
-/// appended to `targetDocument` (or a new document). Edges can still be
-/// adjusted later from the document.
-///
-/// Photos are staged while the user keeps shooting (`CameraPageQueue`): the full photo becomes the
-/// page's `source`, so its edges can be re-adjusted later in either direction.
+/// Stages original photos while shooting and enters the editable batch when Done is tapped.
 struct CameraCaptureFlow: View {
     let targetDocument: ScanDocument?
     let onFinished: (ScanDocument?) -> Void
 
     private enum Phase {
         case capturing
-        case reviewing(count: Int)
-        case done
+        case reviewing
     }
 
     @Environment(AppServices.self) private var services
-    /// Settings → "Review edges after scanning": show every page in the corner editor.
-    @AppStorage("reviewEdgesAfterScan") private var reviewEdgesAfterScan = false
+    @State private var draft = CaptureReviewDraft()
     @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
     @State private var batchQuality: ScanQuality = .standard
     // Evaluated on every init of this view; CameraController.init is cheap (pipeline is lazy).
@@ -36,9 +26,6 @@ struct CameraCaptureFlow: View {
         ZStack { content }
             .interactiveDismissDisabled()
             .onAppear {
-                let pages = pages
-                let processor = services.processor
-                controller.onPhoto = { data in pages.add(data, processor: processor) }
                 controller.onError = { error in
                     alert = CaptureAlert(title: String(localized: "Camera Error"), message: error.localizedDescription, result: nil)
                 }
@@ -46,11 +33,8 @@ struct CameraCaptureFlow: View {
             .onDisappear {
                 // Dismissed by the presenter while capturing: drop the staged photos.
                 guard !isFinished else { return }
-                if case .capturing = phase {
-                    // A photo still in flight would be staged after the discard and orphaned.
-                    controller.onPhoto = nil
-                    pages.discardAll(processor: services.processor)
-                }
+                controller.onPhoto = nil
+                draft.discard(pages, processor: services.processor)
                 finish(nil)
             }
             .alert(
@@ -76,7 +60,7 @@ struct CameraCaptureFlow: View {
                 onCancel: {
                     // A photo still in flight would be staged after the discard and orphaned.
                     controller.onPhoto = nil
-                    pages.discardAll(processor: services.processor)
+                    draft.discard(pages, processor: services.processor)
                     finish(nil)
                 },
                 onDone: {
@@ -85,79 +69,362 @@ struct CameraCaptureFlow: View {
                     controller.onPhoto = nil
                     controller.stop()
                     batchQuality = scanQuality
-                    phase = .reviewing(count: pages.count)
+                    phase = .reviewing
                 },
                 onDelete: { id in pages.remove(id, processor: services.processor) },
                 onAlbumError: { failed in
                     alert = CaptureAlert(title: "相册导入", message: "有 \(failed) 张照片无法读取。已加入的页面仍保留在本批中。", result: nil)
                 }
             )
-        case .reviewing(let count):
-            StagedPageReview(
-                pageCount: count,
-                targetDocument: targetDocument,
-                cancelTitle: Text("Discard Scanned Pages?"),
-                scanQuality: batchQuality,
-                alwaysConfirmCancel: true,
-                stage: { [pages, processor = services.processor] index in
-                    guard let page = await pages.page(at: index) else { throw CameraError.noPhotoData }
-                    let image = try await processor.loadImage(pageID: page.id, kind: .source, maxDimension: ScanProcessor.reviewMaxDimension)
-                    // finishImport reads the focal length from the stored source itself.
-                    return ScanProcessor.StagedImport(id: page.id, image: image, detection: page.detection, focalLength35mm: nil)
-                },
-                detectedPage: { [pages] index in
-                    guard let page = await pages.page(at: index) else { throw CameraError.noPhotoData }
-                    return StagedPageReview.DetectedPage(id: page.id, quad: page.detection.quad)
-                },
-                autoAccept: autoAccept,
-                onComplete: { document, failed in complete(document: document, failedCount: failed.count, total: count) },
-                onCancel: {
-                    // Pages the review never reached are still on disk.
-                    pages.discardAll(processor: services.processor)
-                    finish(nil)
-                }
-            )
-        case .done:
-            CaptureProgressView(title: Text("Saving pages…"))
+            .onAppear {
+                let pages = pages
+                let processor = services.processor
+                controller.onPhoto = { data in pages.add(data, processor: processor) }
+            }
+        case .reviewing:
+            CaptureBatchReview(pages: pages, draft: draft, quality: batchQuality, targetDocument: targetDocument,
+                               returnToCamera: { phase = .capturing }, onCancel: {
+                draft.discard(pages, processor: services.processor)
+                finish(nil)
+            }, onSaved: { document in
+                Haptics.success()
+                finish(document)
+            })
         }
     }
 
-    /// Pages whose sheet was found by segmentation are saved without the corner review, unless the
-    /// user asked to review every page. A failed staging returns nil here, so the stage path still
-    /// marks it failed; rectangle-detector and full-frame pages are shown ("No document detected").
-    private var autoAccept: (@MainActor (Int) async -> StagedPageReview.DetectedPage?)? {
-        guard !reviewEdgesAfterScan else { return nil }
-        let pages = pages
-        return { @MainActor index in
-            guard let page = await pages.page(at: index), page.detection.hasReliableEdges else { return nil }
-            return StagedPageReview.DetectedPage(id: page.id, quad: page.detection.quad)
-        }
-    }
-
-    private func complete(document: ScanDocument?, failedCount: Int, total: Int) {
-        phase = .done
-        guard failedCount > 0 else {
-            if document != nil { Haptics.success() }
-            finish(document)
-            return
-        }
-        let message = document == nil
-            ? String(localized: "The scanned pages could not be saved.")
-            : String(localized: "\(failedCount) of \(total) pages could not be saved.")
-        alert = CaptureAlert(title: String(localized: "Scan Failed"), message: message, result: document)
-    }
-
-    private func dismissAlert() {
-        guard let current = alert else { return }
-        alert = nil
-        // A camera error while capturing keeps the camera open; only end-of-flow alerts finish.
-        if case .done = phase { finish(current.result) }
-    }
+    private func dismissAlert() { alert = nil }
 
     /// Calls `onFinished` exactly once.
     private func finish(_ document: ScanDocument?) {
         guard !isFinished else { return }
         isFinished = true
         onFinished(document)
+    }
+}
+
+/// Outside the review view so returning to the camera keeps edits keyed to the same shots.
+@MainActor
+@Observable
+final class CaptureReviewDraft {
+    var selection: UUID?
+    var outlines: [UUID: Quadrilateral] = [:]
+    var error: String?
+    private(set) var savingPage: Int?
+    private var closed = false
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    @discardableResult
+    func save(_ pages: CameraPageQueue, quality: ScanQuality, services: AppServices,
+              target: ScanDocument?, onSaved: @escaping (ScanDocument) -> Void) -> Task<Void, Never>? {
+        guard !closed, savingPage == nil, pages.count > 0 else { return nil }
+        let order = pages.shots.map(\.id)
+        let outlines = outlines
+        savingPage = 1
+        error = nil
+        saveTask = Task {
+            defer {
+                savingPage = nil
+                saveTask = nil
+            }
+            var prepared: [ScanProcessor.PreparedPage] = []
+            for (index, shotID) in order.enumerated() {
+                guard !Task.isCancelled else { return }
+                savingPage = index + 1
+                do {
+                    guard let page = await pages.page(for: shotID) else { throw CameraError.noPhotoData }
+                    try Task.checkCancellation()
+                    let quad = outlines[shotID] ?? page.detection.quad
+                    prepared.append(try await services.processor.finishImport(pageID: page.id, quad: quad, recipe: quality.scanRecipe))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    selection = shotID
+                    self.error = "第 \(index + 1) 页保存失败。请重试，或移除此页后保存其余页面。\n\(error.localizedDescription)"
+                    return
+                }
+            }
+            guard !Task.isCancelled, !closed else { return }
+            // Only publish after all pages have rendered. A failed batch can safely render again.
+            closed = true
+            onSaved(services.assembler.append(prepared, to: target).document)
+        }
+        return saveTask
+    }
+
+    func discard(_ pages: CameraPageQueue, processor: ScanProcessor) {
+        guard !closed else { return }
+        closed = true
+        let work = saveTask
+        work?.cancel()
+        Task {
+            // A full-resolution correction may already be writing a page. Wait before removing it.
+            await work?.value
+            pages.discardAll(processor: processor)
+        }
+    }
+}
+
+/// Once shooting ends every page, including a reliable detection, is available on the same
+/// editable canvas. Only the selected source (or its flattened preview) is decoded for display.
+struct CaptureBatchReview: View {
+    let pages: CameraPageQueue
+    @Bindable var draft: CaptureReviewDraft
+    let quality: ScanQuality
+    let targetDocument: ScanDocument?
+    var returnToCamera: (() -> Void)?
+    let onCancel: () -> Void
+    let onSaved: (ScanDocument) -> Void
+
+    @Environment(AppServices.self) private var services
+    @State private var preview = false
+    @State private var deleting = false
+    @State private var discarding = false
+
+    private var index: Int {
+        pages.shots.firstIndex { $0.id == draft.selection } ?? 0
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let number = draft.savingPage {
+                    CaptureProgressView(title: Text("正在保存第 \(number) 页，共 \(pages.count) 页"),
+                                        fraction: Double(number - 1) / Double(max(1, pages.count)))
+                } else if pages.shots.indices.contains(index) {
+                    GeometryReader { geometry in
+                        if geometry.size.width > geometry.size.height && geometry.size.height < 480 {
+                            HStack(spacing: 0) {
+                                pageCanvas
+                                ScrollView { controls }.frame(width: min(geometry.size.width * 0.37, 280))
+                            }
+                        } else {
+                            VStack(spacing: 0) {
+                                pageCanvas
+                                controls
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("调整扫描页")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if draft.savingPage == nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if let returnToCamera {
+                            Button("继续拍摄", action: returnToCamera)
+                                .accessibilityIdentifier("scan.review.back")
+                        } else {
+                            Button("取消") { discarding = true }
+                                .accessibilityIdentifier("scan.review.cancel")
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存 \(pages.count) 页") {
+                            if let invalid = pages.shots.firstIndex(where: { draft.outlines[$0.id]?.isConvex == false }) {
+                                draft.selection = pages.shots[invalid].id
+                                preview = false
+                                draft.error = "请先调整第 \(invalid + 1) 页的边界，或使用「重置边界」。"
+                                return
+                            }
+                            draft.save(pages, quality: quality, services: services, target: targetDocument, onSaved: onSaved)
+                        }
+                        .accessibilityIdentifier("scan.review.save")
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled()
+        .confirmationDialog("移除当前扫描页？", isPresented: $deleting, titleVisibility: .visible) {
+            Button("移除此页", role: .destructive) { removeSelection() }
+            Button("取消", role: .cancel) {}
+        }
+        .confirmationDialog("Discard Scanned Pages?", isPresented: $discarding, titleVisibility: .visible) {
+            Button("Discard All Pages", role: .destructive, action: onCancel)
+                .accessibilityIdentifier("scan.review.discard")
+            Button("Keep Editing", role: .cancel) {}
+        }
+        .alert("无法保存扫描页", isPresented: Binding(get: { draft.error != nil }, set: { if !$0 { draft.error = nil } })) {
+            Button("好") { draft.error = nil }
+        } message: { Text(draft.error ?? "") }
+    }
+
+    private var pageCanvas: some View {
+        let shot = pages.shots[index]
+        return CaptureReviewPage(pages: pages, shotID: shot.id, index: index, outline: $draft.outlines[shot.id],
+                                 preview: preview, systemScan: returnToCamera == nil, quality: quality)
+            .id(shot.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+    }
+
+    private var controls: some View {
+        VStack(spacing: 6) {
+            Picker("页面显示", selection: $preview) {
+                Text("调整边界").tag(false)
+                Text("成品预览").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("scan.review.mode")
+            HStack {
+                Button {
+                    move(by: -1)
+                } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .disabled(index == 0)
+                    .accessibilityLabel("上一页")
+                    .accessibilityIdentifier("scan.review.previous")
+                Text("第 \(index + 1) / \(pages.count) 页").font(.subheadline.monospacedDigit())
+                    .accessibilityIdentifier("scan.review.position")
+                Button {
+                    move(by: 1)
+                } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .disabled(index + 1 >= pages.count)
+                    .accessibilityLabel("下一页")
+                    .accessibilityIdentifier("scan.review.next")
+                Spacer(minLength: 0)
+                Button(role: .destructive) {
+                    if pages.count == 1 { discarding = true } else { deleting = true }
+                } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                    .accessibilityLabel("删除当前页")
+                    .accessibilityIdentifier("scan.review.delete")
+            }
+            if pages.count > 1 {
+                CapturePageStrip(pages: pages, selection: pages.shots[index].id, identifierPrefix: "scan.review.page") {
+                    draft.selection = $0
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color(.systemBackground))
+    }
+
+    private func move(by delta: Int) {
+        let next = index + delta
+        guard pages.shots.indices.contains(next) else { return }
+        draft.selection = pages.shots[next].id
+    }
+
+    private func removeSelection() {
+        let position = index
+        guard pages.shots.indices.contains(position), pages.count > 1 else { return }
+        let id = pages.shots[position].id
+        pages.remove(id, processor: services.processor)
+        draft.outlines[id] = nil
+        draft.selection = pages.shots[min(position, pages.count - 1)].id
+    }
+}
+
+private struct CaptureReviewPage: View {
+    let pages: CameraPageQueue
+    let shotID: UUID
+    let index: Int
+    @Binding var outline: Quadrilateral?
+    let preview: Bool
+    let systemScan: Bool
+    let quality: ScanQuality
+
+    @Environment(AppServices.self) private var services
+    @State private var page: CameraPageQueue.Page?
+    @State private var source: CGImage?
+    @State private var problem: String?
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            if let page, let source {
+                let quad = outline ?? page.detection.quad
+                if preview && quad.isConvex {
+                    CaptureProofImage(pageID: page.id, quad: quad, number: index + 1, quality: quality)
+                        .id(quad)
+                } else {
+                    VStack(spacing: 0) {
+                        CornerAdjustCanvas(image: source, quad: Binding(get: { outline ?? page.detection.quad },
+                                                                        set: { outline = $0 }))
+                        Text(instruction(for: page, quad: quad))
+                            .font(.footnote).foregroundStyle(quad.isConvex ? Color.secondary : .red)
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 18) {
+                            Button("重置边界") { outline = nil }
+                                .disabled(quad == page.detection.quad)
+                                .accessibilityIdentifier("scan.review.reset")
+                            Button("保留整张") { outline = .fullFrame }
+                                .disabled(quad == .fullFrame)
+                                .accessibilityIdentifier("scan.review.fullFrame")
+                        }
+                        .font(.subheadline).frame(minHeight: 44)
+                    }
+                }
+            } else if let problem {
+                ContentUnavailableView {
+                    Label("无法读取此页", systemImage: "photo.badge.exclamationmark")
+                } description: { Text(problem) } actions: {
+                    Button("重新载入") { retry += 1 }
+                }
+            } else {
+                ProgressView("正在载入第 \(index + 1) 页")
+            }
+        }
+        .task(id: retry) {
+            problem = nil
+            do {
+                guard let current = await pages.page(for: shotID) else { throw CameraError.noPhotoData }
+                try Task.checkCancellation()
+                let source = try await services.processor.loadImage(pageID: current.id, kind: .source,
+                                                                   maxDimension: ScanProcessor.reviewMaxDimension)
+                try Task.checkCancellation()
+                page = current
+                self.source = source
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func instruction(for page: CameraPageQueue.Page, quad: Quadrilateral) -> String {
+        if !quad.isConvex { return "边界交叉或过窄，请拖动角点，或重置边界。" }
+        if systemScan { return "拖动角点可微调系统扫描保留的页面范围。" }
+        if page.detection.source == .fullFrame { return "未检测到纸张边缘，请把角点拖到纸张四角。" }
+        return "拖动角点或边线，调整纸张范围。"
+    }
+}
+
+private struct CaptureProofImage: View {
+    let pageID: UUID
+    let quad: Quadrilateral
+    let number: Int
+    let quality: ScanQuality
+
+    @Environment(AppServices.self) private var services
+    @State private var image: CGImage?
+    @State private var error: String?
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            if let image {
+                ZoomableScanImage(image: image, label: "第 \(number) 页成品预览")
+                    .accessibilityIdentifier("scan.review.proof")
+            } else if let error {
+                ContentUnavailableView {
+                    Label("无法生成预览", systemImage: "photo")
+                } description: { Text(error) } actions: {
+                    Button("重试") { retry += 1 }
+                }
+            } else {
+                ProgressView("正在预览裁边")
+            }
+        }
+        .task(id: retry) {
+            error = nil
+            do {
+                let result = try await services.processor.previewScan(pageID: pageID, quad: quad, quality: quality)
+                try Task.checkCancellation()
+                image = result
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
     }
 }

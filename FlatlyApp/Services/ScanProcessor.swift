@@ -84,6 +84,35 @@ actor ScanProcessor {
         }
     }
 
+    /// VisionKit already cropped the image. Keep exactly the supplied pixels, and initially outline the full frame.
+    #if hasAttribute(concurrent)
+    @concurrent
+    #endif
+    nonisolated func stageSystemPage(_ image: CGImage, thumbnailDimension: Int) async throws -> StagedImport {
+        let id = UUID()
+        let thumb = try transforms.resized(image, maxDimension: thumbnailDimension)
+        do {
+            try imageStore.write(try codec.pngData(image), for: id, kind: .source)
+        } catch {
+            try? imageStore.delete(pageID: id)
+            throw error
+        }
+        return StagedImport(id: id, image: thumb,
+                            detection: DetectedDocument(quad: .fullFrame, confidence: 1, source: .fullFrame),
+                            focalLength35mm: nil)
+    }
+
+    /// Render review pixels from the source without writing or applying a scan recipe.
+    #if hasAttribute(concurrent)
+    @concurrent
+    #endif
+    nonisolated func previewScan(pageID: UUID, quad: Quadrilateral, quality: ScanQuality = .standard) async throws -> CGImage {
+        let limit = min(Self.reviewMaxDimension, quality.maxPixelDimension)
+        if quad == .fullFrame { return try decodedSource(pageID: pageID, maxDimension: limit).image }
+        let input = try decodedSource(pageID: pageID, maxDimension: quality.sourceDecodeLimit(pageArea: Double(quad.area)))
+        return try corrector.correct(input.image, to: quad, focalLength35mm: input.focal, maxDimension: limit)
+    }
+
     // MARK: Import
 
     /// Detects the quad using a bounded preview and retains the original photo or selected TIFF
@@ -303,19 +332,26 @@ actor ScanProcessor {
     #if hasAttribute(concurrent)
     @concurrent
     #endif
-    nonisolated func exportImages(pageIDs: [UUID], compression: CompressionLevel, asPNG: Bool, title: String, documentID: UUID? = nil) async throws -> [URL] {
+    nonisolated func exportImages(pageIDs: [UUID], compression: CompressionLevel, asPNG: Bool,
+                                  pngResolution: PNGExportResolution = .original,
+                                  title: String, documentID: UUID? = nil) async throws -> [URL] {
         let directory = try Self.makeExportDirectory(for: documentID)
         var urls: [URL] = []
+        let limit = asPNG ? pngResolution.maxPixelDimension : compression.exportPixelLimit
         do {
             for (i, id) in pageIDs.enumerated() {
                 try Task.checkCancellation()
-                let source = imageStore.url(for: id, kind: .processed)
-                let image = try codec.decode(contentsOf: source, maxDimension: asPNG ? nil : compression.exportPixelLimit)
-                let data = asPNG ? try codec.pngData(image) : try JPEGExporter().makeJPEG(image, compression: compression)
                 let name = DocumentNaming.fileName(for: title, suffix: pageIDs.count == 1 ? "" : " \(i + 1)",
                                                    pathExtension: asPNG ? "png" : "jpg")
                 let url = directory.appendingPathComponent(name)
-                try data.write(to: url, options: .atomic)
+                try autoreleasepool {
+                    let image = try codec.decode(contentsOf: imageStore.url(for: id, kind: .processed), maxDimension: limit)
+                    if asPNG {
+                        try codec.writePNG(image, to: url)
+                    } else {
+                        try JPEGExporter().makeJPEG(image, compression: compression).write(to: url, options: .atomic)
+                    }
+                }
                 urls.append(url)
             }
         } catch {

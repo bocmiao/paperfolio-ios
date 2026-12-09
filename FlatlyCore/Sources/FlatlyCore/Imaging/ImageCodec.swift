@@ -73,6 +73,14 @@ public struct ImageCodec: Sendable {
         try encode(image, type: "public.png", properties: [:])
     }
 
+    /// Encode directly into a new export file without keeping another full PNG in memory.
+    public func writePNG(_ image: CGImage, to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
+        else { throw FlatlyCoreError.encodingFailed }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw FlatlyCoreError.encodingFailed }
+    }
+
     /// Single-image inputs retain their original bytes. Split multi-page TIFFs into independent,
     /// full-resolution TIFF frames, so page deletion and backup don't duplicate an entire stack.
     public func sourceFrameData(_ data: Data, index: Int) throws -> Data {

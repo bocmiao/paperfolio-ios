@@ -89,6 +89,30 @@ final class CameraPageQueue {
         lastTask = task
     }
 
+    /// Register all system-scan pages immediately so review can start while the remaining images are staged.
+    /// Each task requests only its own image after the previous task has released its full-resolution buffer.
+    func addSystemPages(_ images: CapturedImageQueue, processor: ScanProcessor) {
+        for index in 0..<images.count {
+            let shotID = UUID()
+            let previous = lastTask
+            shots.append(Shot(id: shotID))
+            lastAddedID = shotID
+            let task = Task { @MainActor [weak self] () -> Page? in
+                _ = await previous?.value
+                guard let self, tasks[shotID] != nil else { return nil }
+                guard let image = images.image(at: index),
+                      let staged = try? await processor.stageSystemPage(image, thumbnailDimension: Self.thumbnailDimension) else {
+                    didStage(shotID: shotID, thumbnail: nil)
+                    return nil
+                }
+                didStage(shotID: shotID, thumbnail: staged.image)
+                return Page(id: staged.id, detection: staged.detection)
+            }
+            tasks[shotID] = task
+            lastTask = task
+        }
+    }
+
     /// Removes one photo and deletes its staged files (once staging finished). Calling it twice,
     /// or for an unknown id, does nothing.
     func remove(_ shotID: UUID, processor: ScanProcessor) {
@@ -102,8 +126,12 @@ final class CameraPageQueue {
     /// The staged page at position `index` of `shots` (waits while it is still staging); nil if
     /// staging failed.
     func page(at index: Int) async -> Page? {
-        guard shots.indices.contains(index), let task = tasks[shots[index].id] else { return nil }
-        return await task.value
+        guard shots.indices.contains(index) else { return nil }
+        return await page(for: shots[index].id)
+    }
+
+    func page(for shotID: UUID) async -> Page? {
+        await tasks[shotID]?.value
     }
 
     /// Deletes every staged page's files (after staging in progress has finished).
