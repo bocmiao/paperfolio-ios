@@ -5,6 +5,39 @@ import PDFKit
 @testable import FlatlyCore
 
 struct PDFExporterTests {
+    @Test func binaryScansKeepOddWidthThinStrokesWithoutJPEGArtifacts() throws {
+        // Exercise row padding and the high and low bits of the same byte.
+        let image = Synthetic.image(width: 513, height: 280, background: Synthetic.gray(1)) { context in
+            context.setFillColor(Synthetic.gray(0))
+            for column in [0, 7, 8, 21, 512] {
+                context.fill(CGRect(x: column, y: 0, width: 1, height: 160))
+            }
+            context.fill(CGRect(x: 50, y: 252, width: 100, height: 1))
+        }
+        let codec = ImageCodec()
+        let stored = try codec.processedData(image, recipe: PageRenderRecipe(filter: .blackAndWhite))
+        #expect(stored.starts(with: [0x89, 0x50, 0x4e, 0x47]))
+        var page = try ExportPage(processedData: stored, compression: .medium, ocr: nil)
+        let pixelsMatch = Bitmap(page.image).bytes == Bitmap(image).bytes
+        #expect(pixelsMatch)
+        #expect(page.image.bitsPerPixel == 1)
+        let pdf = try PDFExporter().makePDF(pages: [page], pageSize: .fitToContent, compression: .medium, title: "Scan")
+        #expect(PDFDocument(data: pdf)?.pageCount == 1)
+        #expect(pdf.range(of: Data("/DCTDecode".utf8)) == nil)
+        let jpeg = try JPEGExporter().makeJPEG(processedData: stored, compression: .medium)
+        #expect(jpeg.starts(with: [0xff, 0xd8, 0xff]))
+        #expect(try codec.decode(jpeg).width == 513)
+        page.image = Synthetic.redCornerImage(width: 20, height: 24)
+        #expect(page.embeddedCompression == nil)
+    }
+
+    @Test func intermediateGrayIsNeverThresholdedForStorage() throws {
+        let image = SyntheticImages.solid(width: 320, height: 400, gray: 0.5)
+        let stored = try ImageCodec().processedData(image, recipe: PageRenderRecipe(filter: .blackAndWhite))
+        let page = try ExportPage(processedData: stored, compression: .medium, ocr: nil)
+        #expect((110...150).contains(Int(Bitmap(page.image)[90, 125].luminance)))
+    }
+
     static let lodzBox = CGRect(x: 0.1, y: 0.70, width: 0.25, height: 0.05)
 
     /// Two pages: portrait 1200×1600 and landscape 1600×1200, each with a hand-made OCR result.

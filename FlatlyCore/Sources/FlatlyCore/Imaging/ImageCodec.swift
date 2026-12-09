@@ -54,6 +54,76 @@ public struct ImageCodec: Sendable {
         return try encode(image, type: "public.jpeg", properties: properties)
     }
 
+    /// Encodes the final, edited page once. Never discard colour on an original/colour scan,
+    /// or when the user has overlaid a signature on a monochrome page.
+    public func processedData(_ image: CGImage, recipe: PageRenderRecipe) throws -> Data {
+        let monochrome = recipe.filter == .grayscale || recipe.filter == .blackAndWhite
+        if monochrome, recipe.signature == nil, let gray = Self.grayCanvas(image) {
+            if recipe.filter == .blackAndWhite, let packed = try Self.packBinary(gray),
+               let png = try? pngData(packed) {
+                return png
+            }
+            if let singleChannel = gray.makeImage() {
+                return try JPEGEncoding.encode(singleChannel, quality: CompressionLevel.low.jpegQuality, progressive: true)
+            }
+        }
+        return try JPEGEncoding.encode(image, quality: CompressionLevel.low.jpegQuality, progressive: true)
+    }
+
+    /// ImageIO can expand 1-bit PNGs to 8-bit grayscale on read. Restore the compact raster
+    /// for Quartz only when every decoded pixel is still exactly black or white.
+    static func binaryPDFImage(_ image: CGImage) throws -> CGImage? {
+        guard image.colorSpace?.model == .monochrome, image.alphaInfo == .none else { return nil }
+        if image.bitsPerPixel == 1 { return image }
+        guard let canvas = grayCanvas(image) else { return nil }
+        return try packBinary(canvas)
+    }
+
+    private static func grayCanvas(_ image: CGImage) -> CGContext? {
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+              let canvas = CGContext(data: nil, width: image.width, height: image.height,
+                                     bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                     bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        canvas.setFillColor(gray: 1, alpha: 1)
+        canvas.fill(bounds)
+        canvas.interpolationQuality = .none
+        canvas.draw(image, in: bounds)
+        return canvas
+    }
+
+    /// PDF and PNG store the leftmost pixel in the high bit. Each row starts on a byte
+    /// boundary even when the width isn't a multiple of eight. Never threshold gray detail.
+    private static func packBinary(_ canvas: CGContext) throws -> CGImage? {
+        guard let pixels = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let width = canvas.width, height = canvas.height
+        let stride = (width + 7) / 8
+        var packed = Data(count: stride * height)
+        let binary = try packed.withUnsafeMutableBytes { buffer -> Bool in
+            let output = buffer.bindMemory(to: UInt8.self)
+            for row in 0..<height {
+                if row.isMultiple(of: 64) { try Task.checkCancellation() }
+                let input = pixels.advanced(by: row * canvas.bytesPerRow)
+                var byte: UInt8 = 0
+                for column in 0..<width {
+                    let value = input[column]
+                    guard value == 0 || value == 255 else { return false }
+                    if value == 255 { byte |= 0x80 >> (column & 7) }
+                    if (column & 7) == 7 || column == width - 1 {
+                        output[row * stride + (column >> 3)] = byte
+                        byte = 0
+                    }
+                }
+            }
+            return true
+        }
+        guard binary, let provider = CGDataProvider(data: packed as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 1,
+                       bitsPerPixel: 1, bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
     /// The 35 mm-equivalent focal length stored in the image's EXIF (`FocalLenIn35mmFilm`), or nil.
     /// Only reported for a 4:3 frame (within 1 %): the value describes an uncropped camera frame,
     /// and for crops or other formats it would be wrong.

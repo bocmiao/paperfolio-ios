@@ -317,8 +317,9 @@ actor ScanProcessor {
             ) { index in
                 try Task.checkCancellation()
                 let id = pageIDs[index]
-                let image = try codec.decode(contentsOf: imageStore.url(for: id, kind: .processed), maxDimension: compression.exportPixelLimit)
-                return ExportPage(image: image, ocr: ocr[id])
+                let file = imageStore.url(for: id, kind: .processed)
+                let data = try Data(contentsOf: file, options: .mappedIfSafe)
+                return try ExportPage(processedData: data, compression: compression, ocr: ocr[id])
             }
         } catch {
             // The whole folder: no empty export folder is left behind.
@@ -339,7 +340,6 @@ actor ScanProcessor {
                                   title: String, documentID: UUID? = nil) async throws -> [URL] {
         let directory = try Self.makeExportDirectory(for: documentID)
         var urls: [URL] = []
-        let limit = asPNG ? pngResolution.maxPixelDimension : compression.exportPixelLimit
         do {
             for (i, id) in pageIDs.enumerated() {
                 try Task.checkCancellation()
@@ -347,11 +347,14 @@ actor ScanProcessor {
                                                    pathExtension: asPNG ? "png" : "jpg")
                 let url = directory.appendingPathComponent(name)
                 try autoreleasepool {
-                    let image = try codec.decode(contentsOf: imageStore.url(for: id, kind: .processed), maxDimension: limit)
+                    let file = imageStore.url(for: id, kind: .processed)
                     if asPNG {
+                        let image = try codec.decode(contentsOf: file, maxDimension: pngResolution.maxPixelDimension)
                         try codec.writePNG(image, to: url)
                     } else {
-                        try JPEGExporter().makeJPEG(image, compression: compression).write(to: url, options: .atomic)
+                        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+                        let jpeg = try JPEGExporter().makeJPEG(processedData: data, compression: compression)
+                        try jpeg.write(to: url, options: .atomic)
                     }
                 }
                 urls.append(url)
@@ -370,7 +373,7 @@ actor ScanProcessor {
     /// was deleted (and trashed) meanwhile fails instead of bringing the deleted scan's images back.
     nonisolated private func renderProcessed(pageID: UUID, original: CGImage, recipe: PageRenderRecipe) throws -> (width: Int, height: Int) {
         let processed = try renderer.render(original, recipe: recipe)
-        try imageStore.write(try codec.jpegData(processed, quality: 0.9), for: pageID, kind: .processed, createsPageFolder: false)
+        try imageStore.write(try codec.processedData(processed, recipe: recipe), for: pageID, kind: .processed, createsPageFolder: false)
         let thumb = try thumbnails.thumbnail(for: processed, maxDimension: 400)
         try imageStore.write(try codec.jpegData(thumb, quality: 0.8), for: pageID, kind: .thumb, createsPageFolder: false)
         return (processed.width, processed.height)

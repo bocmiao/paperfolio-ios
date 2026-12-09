@@ -18,8 +18,8 @@ public struct PDFExporter: Sendable {
 
     /// One PDF page per `ExportPage`.
     ///
-    /// - The image is re-encoded as JPEG at `compression.jpegQuality` and embedded as-is
-    ///   (DCTDecode), aspect-fit and centred in the page box without margins.
+    /// - Pre-encoded pages at this quality are embedded directly. Other images are encoded
+    ///   as JPEG at `compression.jpegQuality`, aspect-fit and centred without margins.
     /// - `a4`/`letter` pages turn landscape for landscape images; `fitToContent` pages are
     ///   595.276 pt wide with the image's aspect ratio.
     /// - OCR lines are drawn as invisible text (render mode 3) stretched over their bounding
@@ -129,7 +129,13 @@ public struct PDFExporter: Sendable {
                 let mediaBox = Self.pageBox(for: imageSize, pageSize: pageSize)
                 let imageRect = Self.aspectFitRect(for: imageSize, in: mediaBox)
 
-                let embedded = try Self.jpegBackedImage(page.image, quality: compression.jpegQuality)
+                let embedded: CGImage
+                if page.embeddedCompression == compression {
+                    embedded = page.image
+                } else {
+                    let jpeg = try JPEGEncoding.encode(page.image, quality: compression.jpegQuality)
+                    embedded = try ExportPage.jpegImage(jpeg)
+                }
 
                 var box = mediaBox
                 let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size) as CFData
@@ -171,20 +177,6 @@ public struct PDFExporter: Sendable {
             width: size.width,
             height: size.height
         )
-    }
-
-    // MARK: - Image
-
-    /// Re-encodes `image` as JPEG and wraps the JPEG bytes in a `CGImage` so the PDF context
-    /// embeds the compressed stream directly (DCTDecode) instead of re-compressing pixels.
-    private static func jpegBackedImage(_ image: CGImage, quality: CGFloat) throws -> CGImage {
-        let jpeg = try JPEGEncoding.encode(image, quality: quality)
-        guard let provider = CGDataProvider(data: jpeg as CFData),
-              let decoded = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else {
-            throw FlatlyCoreError.encodingFailed
-        }
-        return decoded
     }
 
     // MARK: - Text layer

@@ -55,7 +55,11 @@ enum PaperAdjustmentRaster {
                     let neighbours = Int(luma[upper + x]) + Int(luma[lower + x])
                         + Int(luma[y * width + max(0, x - radius)]) + Int(luma[y * width + min(width - 1, x + radius)])
                     let residual = Int(luma[i]) - (neighbours + 2) / 4
-                    if abs(residual) > 2 { detail = min(bound, max(-bound, residual * amount / 256)) }
+                    // Only boost detail that clears the paper-noise floor. A gradual onset
+                    // avoids giving faint JPEG ringing the same treatment as a pen stroke.
+                    let magnitude = max(0, abs(residual) - 3)
+                    let enhancement = min(bound, (magnitude * amount + 128) / 256)
+                    detail = residual < 0 ? -enhancement : enhancement
                 }
                 var gain = gains?[x] ?? 256
                 if gain > 256 {

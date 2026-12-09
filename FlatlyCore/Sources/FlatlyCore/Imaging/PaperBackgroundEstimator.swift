@@ -10,7 +10,7 @@ import CoreImage.CIFilterBuiltins
 /// Pipeline:
 /// 1. Downsample to `workingSide` and erase thin dark strokes (text, table lines) with a small
 ///    `CIMorphologyMaximum` (Core Image).
-/// 2. Area-average down to a coarse grid (≈ `gridSide` on the longest side) and read it back.
+/// 2. Restore shadow boundaries with a slightly smaller erosion, then average onto a grid.
 /// 3. On the CPU, weight every grid cell by how paper-like it is: bright relative to its
 ///    neighbourhood's upper envelope, not near-black relative to the page's paper white, and
 ///    neutral relative to the paper's tint. Large dark regions (photos, floor plans, black boxes)
@@ -18,9 +18,9 @@ import CoreImage.CIFilterBuiltins
 ///    estimate — that is what prevents halos and keeps colours.
 /// 4. Normalised convolution (box-blur³ ≈ Gaussian) of the weighted grid at a near and a far
 ///    scale; the far scale and finally the global paper white fill holes with no paper nearby.
-/// 5. Upload the grid and upscale it (bilinear) to the input extent.
+/// 5. Refine steep lighting changes using nearby paper, then upscale the grid to the input extent.
 ///
-/// Only built-in Core Image filters plus plain Swift on a ~160 px grid; no kernels.
+/// Only built-in Core Image filters plus plain Swift on a ~224 px grid; no kernels.
 struct PaperBackgroundEstimator: Sendable {
     /// Longest side of the copy the max filter runs on.
     var workingSide: CGFloat = 600
@@ -28,7 +28,7 @@ struct PaperBackgroundEstimator: Sendable {
     /// Kept small: it only needs to erase strokes; large dark areas are handled by the weights.
     var maxFilterRadius: Float = 3.5
     /// Longest side of the grid the weighting and smoothing run on.
-    var gridSide: Int = 160
+    var gridSide: Int = 224
     /// Radius of the local upper envelope (fraction of the grid's longest side).
     var envelopeRadiusFraction: Double = 1.0 / 8.0
     /// A cell darker than this fraction of its local envelope is not paper (soft ramp ±0.1).
@@ -41,7 +41,7 @@ struct PaperBackgroundEstimator: Sendable {
     var nearSigmaFraction: Double = 1.0 / 32.0
     var farSigmaFraction: Double = 1.0 / 5.0
     /// The estimate never drops below paper white / `maximumGain` (bounds the brightening).
-    var maximumGain: Double = 8
+    var maximumGain: Double = 56
 
     /// Returns the paper estimate with `image`'s extent (linear working-space RGB, alpha 1).
     func estimate(_ image: CIImage) throws -> CIImage {
@@ -69,10 +69,19 @@ struct PaperBackgroundEstimator: Sendable {
             throw FlatlyCoreError.processingFailed("CIMorphologyMaximum failed")
         }
 
+        // Dilation alone spreads the bright side of a cast shadow over the dark side.
+        // Close the gaps left by strokes without moving the light boundary as far.
+        let minFilter = CIFilter.morphologyMinimum()
+        minFilter.inputImage = dilated.clampedToExtent()
+        minFilter.radius = max(0, maxFilterRadius - 0.5)
+        guard let closed = minFilter.outputImage?.cropped(to: smallExtent) else {
+            throw FlatlyCoreError.processingFailed("CIMorphologyMinimum failed")
+        }
+
         // 2. Coarse grid, exactly covering the page.
         let gw = max(1, Int((extent.width / longest * CGFloat(gridSide)).rounded()))
         let gh = max(1, Int((extent.height / longest * CGFloat(gridSide)).rounded()))
-        let gridImage = dilated
+        let gridImage = closed
             .transformed(by: CGAffineTransform(translationX: -smallExtent.minX, y: -smallExtent.minY))
             .transformed(
                 by: CGAffineTransform(scaleX: CGFloat(gw) / smallExtent.width, y: CGFloat(gh) / smallExtent.height),
@@ -130,6 +139,7 @@ struct PaperBackgroundEstimator: Sendable {
 
         // Paper-likeness weights.
         var weight = [Double](repeating: 0, count: n)
+        var localPaper = [Double](repeating: 0, count: n)
         for i in 0..<n {
             let relative = lum[i] / max(envelope[i], 1e-6)
             let wEnvelope = Self.ramp(relative, from: envelopeRatio - 0.1, to: envelopeRatio + 0.1)
@@ -139,6 +149,11 @@ struct PaperBackgroundEstimator: Sendable {
             let chroma = hi > 1e-6 ? (hi - lo) / hi : 0
             let wChroma = 1 - Self.ramp(chroma, from: maximumChroma - 0.08, to: maximumChroma + 0.08)
             weight[i] = wEnvelope * wAbsolute * wChroma
+            // A phone shadow can be much dimmer and bluer than the rest of the paper.
+            // Its interior remains consistent over neighbouring cells. Exclude solid black
+            // and coloured areas before letting them influence the local white point.
+            let neutral = 1 - Self.ramp(chroma, from: 0.38, to: 0.62)
+            localPaper[i] = neutral * Self.ramp(lum[i] / whiteLum, from: 0.010, to: 0.021)
         }
 
         // Normalised convolution at two scales.
@@ -153,16 +168,25 @@ struct PaperBackgroundEstimator: Sendable {
         let far = smoothed(farSigmaFraction)
         let farWeight = 0.02, globalWeight = 1e-4
 
+        // Recover the sharp illumination transition that a broad blur cannot represent.
+        // Use relative luminance so the same threshold works in both dim and bright regions.
+        let local = Self.gaussianApprox(localPaper, width: width, height: height, sigma: 1.4)
+
         var out = [Float](repeating: 1, count: n * 4)
         for i in 0..<n {
             let den = near.w[i] + farWeight * far.w[i] + globalWeight
-            func channel(_ nearValue: Double, _ farValue: Double, _ globalValue: Double) -> Float {
+            let smoothLum = (0.2126 * near.r[i] + 0.7152 * near.g[i] + 0.0722 * near.b[i])
+                / max(near.w[i], 1e-6)
+            let change = abs(lum[i] - smoothLum) / max(lum[i], smoothLum, 1e-6)
+            let support = localPaper[i] * Self.ramp(local[i], from: 0.35, to: 0.8)
+            let correction = support * Self.ramp(change, from: 0.04, to: 0.18)
+            func channel(_ nearValue: Double, _ farValue: Double, _ globalValue: Double, _ detail: Double) -> Float {
                 let v = (nearValue + farWeight * farValue + globalWeight * globalValue) / den
-                return Float(max(v, globalValue / maximumGain, 1e-3))
+                return Float(max(v + correction * (detail - v), globalValue / maximumGain, 1e-3))
             }
-            out[i * 4] = channel(near.r[i], far.r[i], white.r)
-            out[i * 4 + 1] = channel(near.g[i], far.g[i], white.g)
-            out[i * 4 + 2] = channel(near.b[i], far.b[i], white.b)
+            out[i * 4] = channel(near.r[i], far.r[i], white.r, r[i])
+            out[i * 4 + 1] = channel(near.g[i], far.g[i], white.g, g[i])
+            out[i * 4 + 2] = channel(near.b[i], far.b[i], white.b, b[i])
             out[i * 4 + 3] = 1
         }
         return out

@@ -16,22 +16,15 @@ public struct FilterEngine: Sendable {
     static let whitePercentile: Double = 0.97
     /// Upper bound for that white-point gain (the flattened paper is already ≈ 1).
     static let maximumWhiteGain: Double = 1.5
-    /// `.color`/`.grayscale`: S-curve applied in sRGB-encoded space (x → y control points; the
-    /// ends are fixed at 0 → 0 and 1 → 1). Darkens ink a little and lifts near-white paper.
+    /// `.color`/`.grayscale`: S-curve applied in sRGB-encoded space (x → y control points; with a
+    /// shoulder at 0.96). Darkens ink a little and lifts near-white paper.
     static let toneCurve: [CGPoint] = [
         CGPoint(x: 0.25, y: 0.14),
-        CGPoint(x: 0.5, y: 0.42),
-        CGPoint(x: 0.75, y: 0.76),
+        CGPoint(x: 0.5, y: 0.38),
+        CGPoint(x: 0.75, y: 0.78),
     ]
     /// `.color`: mild saturation boost on top of the S-curve's own (≥ 1, never desaturate).
     static let colorSaturation: Float = 1.05
-    /// `.blackAndWhite`: the background is estimated on a copy downsampled to this longest side.
-    static let backgroundWorkingSide: CGFloat = 600
-    /// `.blackAndWhite`: text removal before blurring (CIMorphologyMaximum radius in working pixels,
-    /// ≈ 25 px at full resolution for a 2500 px page).
-    static let backgroundMaxFilterRadius: Float = 6
-    /// `.blackAndWhite`: Gaussian blur sigma as a fraction of the longest side (≈ side / 40).
-    static let backgroundBlurFraction: CGFloat = 1.0 / 40.0
     /// `.blackAndWhite`: contrast boost of the shadow-free page before thresholding.
     static let blackAndWhiteContrast: Float = 1.3
     /// `.blackAndWhite`: CIColorThreshold level in the linear working space (≈ 0.73 in sRGB terms):
@@ -81,9 +74,7 @@ public struct FilterEngine: Sendable {
     func blackAndWhite(
         _ image: CGImage,
         contrast: Float = Self.blackAndWhiteContrast,
-        threshold thresholdLevel: Float = Self.blackAndWhiteThreshold,
-        maxFilterRadius: Float = Self.backgroundMaxFilterRadius,
-        blurFraction: CGFloat = Self.backgroundBlurFraction
+        threshold thresholdLevel: Float = Self.blackAndWhiteThreshold
     ) throws -> CIImage {
         let input = CIImage(cgImage: image)
         let extent = input.extent
@@ -95,7 +86,7 @@ public struct FilterEngine: Sendable {
         toGray.brightness = 0
         let gray = try output(of: toGray, extent: extent)
 
-        let background = try estimateBackground(gray, maxFilterRadius: maxFilterRadius, blurFraction: blurFraction)
+        let background = try PaperBackgroundEstimator().estimate(gray)
 
         // CIDivideBlendMode computes background / input, so the illumination goes in `inputImage`
         // and the page in `inputBackgroundImage` → page / illumination (paper ≈ 1).
@@ -118,39 +109,6 @@ public struct FilterEngine: Sendable {
     }
 
     // MARK: - Helpers
-
-    /// Smooth estimate of the page illumination: downsample, erase dark strokes with a max
-    /// filter, blur heavily, upsample back to `gray`'s extent.
-    private func estimateBackground(_ gray: CIImage, maxFilterRadius: Float, blurFraction: CGFloat) throws -> CIImage {
-        let extent = gray.extent
-        let longest = max(extent.width, extent.height)
-        let scale = min(1, Self.backgroundWorkingSide / longest)
-
-        var small = gray
-        if scale < 1 {
-            let lanczos = CIFilter.lanczosScaleTransform()
-            lanczos.inputImage = gray
-            lanczos.scale = Float(scale)
-            lanczos.aspectRatio = 1
-            small = try output(of: lanczos, extent: nil)
-        }
-        let smallExtent = small.extent
-
-        let maxFilter = CIFilter.morphologyMaximum()
-        maxFilter.inputImage = small.clampedToExtent()
-        maxFilter.radius = maxFilterRadius
-        guard let dilated = maxFilter.outputImage else {
-            throw FlatlyCoreError.processingFailed("CIMorphologyMaximum failed")
-        }
-
-        let sigma = max(smallExtent.width, smallExtent.height) * blurFraction
-        let blurred = dilated.clampedToExtent().applyingGaussianBlur(sigma: Double(sigma))
-
-        // Back to full resolution; clamp first so the upscaled edges stay filled.
-        let up = blurred.cropped(to: smallExtent).clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: extent.width / smallExtent.width, y: extent.height / smallExtent.height))
-        return up.cropped(to: extent)
-    }
 
     /// Divides the page by its per-channel paper estimate (→ paper ≈ 1 everywhere, no cast),
     /// maps the paper level to white, then applies the S-curve. Result is clamped to [0, 1].
@@ -179,13 +137,19 @@ public struct FilterEngine: Sendable {
         // S-curve in sRGB-encoded space (perceptually even), then back to linear.
         let encode = CIFilter.linearToSRGBToneCurve()
         encode.inputImage = levelled
+        // Sharpen only after illumination correction. A sub-stroke radius avoids
+        // wide halos, and the soft white shoulder suppresses bright paper grain.
+        let sharpen = CIFilter.unsharpMask()
+        sharpen.inputImage = try output(of: encode, extent: extent).clampedToExtent()
+        sharpen.radius = Float(min(1.65, max(0.65, max(extent.width, extent.height) / 1800)))
+        sharpen.intensity = 0.42
         let curve = CIFilter.toneCurve()
-        curve.inputImage = try output(of: encode, extent: extent)
+        curve.inputImage = try clamped(output(of: sharpen, extent: extent))
         curve.point0 = .zero
         curve.point1 = Self.toneCurve[0]
         curve.point2 = Self.toneCurve[1]
         curve.point3 = Self.toneCurve[2]
-        curve.point4 = CGPoint(x: 1, y: 1)
+        curve.point4 = CGPoint(x: 0.96, y: 1)
         let decode = CIFilter.sRGBToneCurveToLinear()
         decode.inputImage = try clamped(output(of: curve, extent: extent))
         return try output(of: decode, extent: extent)
