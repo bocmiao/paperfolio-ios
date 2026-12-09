@@ -8,6 +8,7 @@ import FlatlyCore
 
 struct ReadingDesk: View {
     let document: ScanDocument
+    @Environment(AppServices.self) private var services
     @State private var fields = ReceiptFields()
     @State private var loadedFields = false
     @State private var page = 0
@@ -45,6 +46,7 @@ struct ReadingDesk: View {
                 Button("保存核对结果") {
                     if let data = try? JSONEncoder().encode(fields) {
                         UserDefaults.standard.set(data, forKey: key)
+                        services.cloudBackup.schedule()
                         notice = "字段已保存。"
                     }
                 }

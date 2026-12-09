@@ -220,6 +220,7 @@ struct DeliveryWorkspace: View {
         }
         .onChange(of: draft) { _, new in
             DeliveryPersistence.save(new, documentID: document.id)
+            services.cloudBackup.schedule()
             output = nil
             failure = nil
             activityFeedback = nil
@@ -240,6 +241,7 @@ struct DeliveryWorkspace: View {
                 Button("删除模板", role: .destructive) {
                     templates = DeliveryPersistence.templates().filter { $0.id != template.id }
                     DeliveryPersistence.saveTemplates(templates)
+                    services.cloudBackup.schedule()
                 }
             case .skipPages:
                 Button("只生成已分配的页面") { generate() }
@@ -256,6 +258,7 @@ struct DeliveryWorkspace: View {
                 let unique = DocumentNaming.uniqueTitle(name, existing: Set(templates.map(\.name)))
                 templates.append(DeliveryTemplate(name: unique, draft: draft))
                 DeliveryPersistence.saveTemplates(templates)
+                services.cloudBackup.schedule()
             }.disabled(newTemplateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("保存材料名称、次序、版式及输出设置。下次使用时重新分配页面。") }
         .sheet(isPresented: $preview) {

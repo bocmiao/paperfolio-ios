@@ -3,6 +3,54 @@ import FlatlyCore
 @testable import Paperfolio
 
 final class ArchiveIntegrationTests: XCTestCase {
+    @MainActor func testFailedSwitchKeepsOriginalBackupAndDamagedSlotCanBeRebuilt() async throws {
+        let fm = FileManager.default
+        let app = try AppServices.makeEphemeral()
+        let store = app.store, backup = app.cloudBackup
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let first = root.appendingPathComponent("A", isDirectory: true)
+        let second = root.appendingPathComponent("B", isDirectory: true)
+        try fm.createDirectory(at: first, withIntermediateDirectories: true)
+        try fm.createDirectory(at: second, withIntermediateDirectories: true)
+        defer {
+            backup.setEnabled(false)
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: store.imageStore.rootDirectory)
+        }
+        let document = store.createDocument(title: "待备份", folder: nil)
+        let page = ScanPage(index: 0, hasSource: true, widthPx: 120, heightPx: 80)
+        for kind in PageImageStore.Kind.allCases {
+            try store.imageStore.write(Data(kind.rawValue.utf8), for: page.id, kind: kind)
+        }
+        _ = store.addPage(to: document, page: page)
+        await backup.connect(first)
+        let original = try XCTUnwrap(backup.info)
+        XCTAssertTrue(original.enabled)
+        XCTAssertNotNil(original.lastWrite)
+        let saved = CloudArchiveFiles.destination(in: first, deviceID: original.deviceID)
+        let manifest = saved.appendingPathComponent("manifest.json")
+        let before = try Data(contentsOf: manifest)
+
+        // Simulate a source page which disappeared while preparing the replacement.
+        try fm.removeItem(at: store.imageStore.url(for: page.id, kind: .source))
+        await backup.connect(second)
+        XCTAssertEqual(backup.info?.bookmark, original.bookmark)
+        XCTAssertEqual(backup.info?.lastWrite, original.lastWrite)
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: second.path).isEmpty)
+        try store.imageStore.write(Data("source".utf8), for: page.id, kind: .source)
+
+        // Same snapshot digest, but Files has lost an image. Do not silently skip it.
+        try fm.removeItem(at: saved.appendingPathComponent(page.id.uuidString).appendingPathComponent("processed.jpg"))
+        await backup.write(force: false)
+        XCTAssertTrue(backup.canRebuild)
+        await backup.rebuild()
+        let replacement = try XCTUnwrap(backup.info)
+        XCTAssertNotEqual(replacement.deviceID, original.deviceID)
+        XCTAssertTrue(try CloudArchiveFiles.hasCompleteLayout(in: first, deviceID: replacement.deviceID))
+        XCTAssertEqual(try Data(contentsOf: manifest), before)
+        XCTAssertFalse(backup.canRebuild)
+    }
+
     func testCloudFingerprintIsStableAndChangesWithEdits() throws {
         let plain = LibraryArchive(folders: [], documents: [], deliverySettings: ["a": Data([1]), "b": Data([2])])
         var reordered = LibraryArchive(folders: [], documents: [], deliverySettings: ["b": Data([2]), "a": Data([1])])
@@ -35,8 +83,11 @@ final class ArchiveIntegrationTests: XCTestCase {
             return try stage.publish(ifUnchanged: current)
         }
         let manual = try ArchiveFiles.save(snapshot, images: images, in: parent)
+        XCTAssertFalse(try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: device))
         let second = try publish(other)
         let first = try publish(device)
+        XCTAssertTrue(try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: device))
+        XCTAssertTrue(try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: other))
         let manifest = first.appendingPathComponent("manifest.json")
         let before = try Data(contentsOf: manifest)
         let untouched = try Data(contentsOf: second.appendingPathComponent("manifest.json"))
@@ -58,11 +109,58 @@ final class ArchiveIntegrationTests: XCTestCase {
         XCTAssertTrue(repeated.insertedFolders.isEmpty)
         let personal = updated.appendingPathComponent(page.uuidString).appendingPathComponent("私人笔记.txt")
         try fresh.write(to: personal)
+        XCTAssertThrowsError(try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: device))
         XCTAssertThrowsError(try publish(device))
         XCTAssertEqual(try Data(contentsOf: personal), fresh)
+        let secondImage = second.appendingPathComponent(page.uuidString).appendingPathComponent("thumb.jpg")
+        try fm.removeItem(at: secondImage)
+        XCTAssertThrowsError(try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: other)) { error in
+            guard case ArchiveError.corrupted = error else { return XCTFail("Expected missing page asset: \(error)") }
+        }
+        XCTAssertThrowsError(try publish(other))
+        XCTAssertEqual(try Data(contentsOf: second.appendingPathComponent("manifest.json")), untouched)
         try fm.removeItem(at: images.url(for: page, kind: .source))
         XCTAssertThrowsError(try publish(device))
         XCTAssertEqual(try Data(contentsOf: personal), fresh)
+    }
+
+    func testArchiveDestinationsRejectRenamedSnapshotsAndNeverNestAnotherBackup() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let images = PageImageStore(rootDirectory: root), device = UUID()
+        let snapshot = LibraryArchive(folders: [], documents: [], deliverySettings: [:])
+        // An unrelated application's manifest is not a paperfolio backup.
+        try Data("{}".utf8).write(to: root.appendingPathComponent("manifest.json"))
+        try CloudArchiveFiles.validateParent(root)
+        let manual = try ArchiveFiles.save(snapshot, images: images, in: root)
+        let renamed = root.appendingPathComponent("上月归档", isDirectory: true)
+        try fm.moveItem(at: manual, to: renamed)
+        let staged = try CloudArchiveFiles.stage(snapshot, images: images, in: root, deviceID: device)
+        defer { staged.discard() }
+        let automatic = try staged.publish()
+        for backup in [renamed, automatic] {
+            XCTAssertThrowsError(try CloudArchiveFiles.validateParent(backup)) { error in
+                guard case ArchiveError.backupAsParent = error else { return XCTFail("Expected backup folder: \(error)") }
+            }
+            XCTAssertThrowsError(try ArchiveFiles.stage(snapshot, images: images, in: backup))
+            XCTAssertThrowsError(try CloudArchiveFiles.stage(snapshot, images: images, in: backup, deviceID: UUID()))
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: backup.path), ["manifest.json"])
+        }
+        let different = UUID()
+        let foreign = CloudArchiveFiles.destination(in: root, deviceID: different)
+        try fm.copyItem(at: automatic, to: foreign)
+        XCTAssertThrowsError(try CloudArchiveFiles.hasCompleteLayout(in: root, deviceID: different)) { error in
+            guard case ArchiveError.unmanaged = error else { return XCTFail("Expected a foreign archive: \(error)") }
+        }
+        let file = foreign.appendingPathComponent("manifest.json")
+        let invalid = Data("{".utf8)
+        try invalid.write(to: file)
+        XCTAssertThrowsError(try CloudArchiveFiles.hasCompleteLayout(in: root, deviceID: different))
+        XCTAssertEqual(try Data(contentsOf: file), invalid)
+        XCTAssertThrowsError(try CloudArchiveFiles.hasCompleteLayout(in: file, deviceID: different))
+        XCTAssertTrue(try CloudArchiveFiles.hasCompleteLayout(in: root, deviceID: device))
     }
 
     @MainActor func testAutomaticArchiveRefusesManualFolderAtReservedNameAndCancelledPublication() async throws {

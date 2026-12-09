@@ -23,6 +23,7 @@ final class CloudBackupCoordinator {
     private(set) var info: BindingInfo?
     private(set) var busy = false
     private(set) var message = ""
+    private(set) var canRebuild = false
     @ObservationIgnored private var delayed: Task<Void, Never>?
     @ObservationIgnored private var pending = false
 
@@ -53,23 +54,43 @@ final class CloudBackupCoordinator {
 
     func connect(_ folder: URL) async {
         guard !busy else { return }
+        if store.documents.isEmpty && info != nil {
+            message = "资料库为空。添加文档后再更换位置，原有备份设置已保留。"
+            return
+        }
+        if delayed != nil { pending = true }
         delayed?.cancel()
         busy = true
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         do {
             let bookmark = try await Task.detached(priority: .userInitiated) {
-                try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+                try CloudArchiveFiles.validateParent(folder)
+                return try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
             }.value
             let sameFolder = info.flatMap { try? Self.resolve($0.bookmark).0 }?.standardizedFileURL == folder.standardizedFileURL
             let slot = sameFolder ? (info?.deviceID ?? UUID()) : UUID()
-            try persist(BindingInfo(deviceID: slot, bookmark: bookmark, folderName: folder.lastPathComponent))
+            let candidate = BindingInfo(deviceID: slot, bookmark: bookmark, folderName: folder.lastPathComponent)
+            if store.documents.isEmpty {
+                try persist(candidate)
+                message = "已选择备份位置。加入文档后会自动备份。"
+                busy = false
+                return
+            }
             busy = false
-            await write(force: true)
+            await write(force: true, candidate: candidate)
         } catch {
             busy = false
-            message = "未能记录此文件夹。请在 iCloud 云盘中选择可写入的文件夹。"
+            message = "未更改备份位置。\(error.localizedDescription)"
+            if pending { pending = false; schedule() }
         }
+    }
+
+    func rebuild() async {
+        guard canRebuild, let previous = info else { return }
+        var candidate = BindingInfo(deviceID: UUID(), bookmark: previous.bookmark, folderName: previous.folderName)
+        candidate.enabled = previous.enabled
+        await write(force: true, candidate: candidate)
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -107,8 +128,9 @@ final class CloudBackupCoordinator {
         return Data(SHA256.hash(data: try encoder.encode(snapshot)))
     }
 
-    func write(force: Bool) async {
-        guard !busy, var state = info, force || state.enabled else { return }
+    // Keep the last working bookmark until the replacement is actually on disk.
+    func write(force: Bool, candidate: BindingInfo? = nil) async {
+        guard !busy, var state = candidate ?? info, force || state.enabled else { return }
         delayed?.cancel()
         guard !store.documents.isEmpty else {
             message = "资料库为空，保留上次备份。"
@@ -129,7 +151,7 @@ final class CloudBackupCoordinator {
         }
         guard stable() else {
             pending = !store.hasUnsavedChanges
-            message = "正在保存资料，稍后再备份。"
+            message = candidate == nil ? "正在保存资料，稍后再备份。" : "资料仍在保存，未更改备份位置。请稍后重试。"
             return
         }
         do {
@@ -141,16 +163,19 @@ final class CloudBackupCoordinator {
             defer { if access { parent.stopAccessingSecurityScopedResource() } }
             if stale {
                 state.bookmark = try parent.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
-                try persist(state)
+                if candidate == nil { try persist(state) }
             }
             let id = state.deviceID
             let previous = state.lastDigest
-            let (digest, skip) = try await Task.detached(priority: .utility) {
-                let digest = try Self.fingerprint(snapshot)
-                let manifest = CloudArchiveFiles.destination(in: parent, deviceID: id).appendingPathComponent("manifest.json")
-                return (digest, !force && previous == digest && FileManager.default.fileExists(atPath: manifest.path))
+            let digest = try await Task.detached(priority: .utility) {
+                try Self.fingerprint(snapshot)
             }.value
-            if skip { return }
+            if !force && previous == digest {
+                let complete = try await Task.detached(priority: .utility) {
+                    try CloudArchiveFiles.hasCompleteLayout(in: parent, deviceID: id)
+                }.value
+                if complete { canRebuild = false; return }
+            }
             let prepare = Task.detached(priority: .utility) {
                 try CloudArchiveFiles.stage(snapshot, images: images, in: parent, deviceID: id)
             }
@@ -169,12 +194,23 @@ final class CloudBackupCoordinator {
             state.lastDigest = digest
             state.folderName = parent.lastPathComponent
             try persist(state)
+            canRebuild = false
             message = "已将 \(snapshot.documents.count) 份文档写入所选文件夹。云端上传进度请在「文件」中查看。"
         } catch ArchiveError.changed {
             pending = true
-            message = "资料有更新，将在编辑结束后重试。"
+            message = candidate == nil ? "资料有更新，将在编辑结束后重试。" : "资料已变化，未更改备份位置。请稍后重试。"
         } catch {
-            message = "未能完成备份。请检查云盘空间与文件夹授权，必要时重新选择。\(error.localizedDescription)"
+            if info?.deviceID == state.deviceID, let issue = error as? ArchiveError {
+                switch issue {
+                case .corrupted, .unmanaged:
+                    canRebuild = true
+                    message = issue.localizedDescription + " 可以在同一位置另建备份，原文件会保留。"
+                    return
+                default: break
+                }
+            }
+            let detail = candidate == nil ? "未能完成备份。请检查云盘空间和授权。" : "未更改备份位置。"
+            message = detail + error.localizedDescription
         }
     }
 }
@@ -209,6 +245,10 @@ struct LibraryArchiveView: View {
                         Label("立即备份", systemImage: "icloud.and.arrow.up")
                     }
                     Button("更换备份文件夹") { select(restore: false, connect: true) }
+                    if cloud.canRebuild {
+                        Button("保留原文件，另建自动备份") { Task { await cloud.rebuild() } }
+                            .accessibilityIdentifier("archive.rebuild")
+                    }
                 } else {
                     Button { select(restore: false, connect: true) } label: {
                         Label("选择 iCloud 云盘文件夹", systemImage: "icloud.and.arrow.up")

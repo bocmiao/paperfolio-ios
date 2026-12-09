@@ -46,7 +46,7 @@ struct LibraryArchive: Codable, Sendable, Equatable {
 }
 
 enum ArchiveError: LocalizedError {
-    case format, duplicate, corrupted, occupied, notFolder, changed, unmanaged
+    case format, duplicate, corrupted, occupied, notFolder, changed, unmanaged, backupAsParent
     var errorDescription: String? {
         switch self {
         case .format: "无法读取这个备份版本。"
@@ -56,6 +56,7 @@ enum ArchiveError: LocalizedError {
         case .notFolder: "请选择包含 manifest.json 的纸序备份文件夹。"
         case .changed: "资料在备份期间发生变化。请等页面处理完成后重新备份。"
         case .unmanaged: "目标中有其他文件或不属于本机的备份。请另选文件夹，原有内容会保留。"
+        case .backupAsParent: "你选中的是一份纸序备份。保存时请返回上一级选择文件夹，恢复时才选择备份本身。"
         }
     }
 }
@@ -148,6 +149,12 @@ enum ArchiveFiles {
     }
 
     static func stage(_ input: LibraryArchive, images: PageImageStore, in parent: URL) throws -> Staged {
+        try CloudArchiveFiles.validateParent(parent)
+        return try stageInVerifiedDirectory(input, images: images, in: parent)
+    }
+
+    fileprivate static func stageInVerifiedDirectory(_ input: LibraryArchive, images: PageImageStore,
+                                                      in parent: URL) throws -> Staged {
         try Task.checkCancellation()
         let fm = FileManager.default
         var data = input
@@ -257,6 +264,45 @@ enum CloudArchiveFiles {
         parent.appendingPathComponent("纸序自动备份-\(deviceID.uuidString)", isDirectory: true)
     }
 
+    /// A restore source is never a destination for another snapshot. Inspect the manifest too,
+    /// because users can rename a backup in Files. An unrelated manifest is not sufficient.
+    static func validateParent(_ folder: URL) throws {
+        try read(folder, coordinated: true) { parent in
+            let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+            let name = parent.lastPathComponent
+            if name.hasPrefix("纸序自动备份-"), UUID(uuidString: String(name.dropFirst("纸序自动备份-".count))) != nil {
+                throw ArchiveError.backupAsParent
+            }
+            guard entries.contains("manifest.json") || entries.contains(".manifest.json.icloud") else { return }
+            if name.hasPrefix("纸序备份-") { throw ArchiveError.backupAsParent }
+            try read(parent.appendingPathComponent("manifest.json"), coordinated: true) { manifest in
+                _ = try ArchiveFiles.regularFile(manifest)
+                let data = try Data(contentsOf: manifest)
+                do {
+                    _ = try JSONDecoder().decode(LibraryArchive.self, from: data)
+                    throw ArchiveError.backupAsParent
+                } catch is DecodingError {
+                    // Another app's manifest may legitimately live in the chosen directory.
+                }
+            }
+        }
+    }
+
+    /// Listing an accessible parent distinguishes a missing slot from an unavailable provider.
+    /// Never use fileExists to decide whether a failed read permits creation of a new snapshot.
+    /// This is a structural check. Reading all image bytes and verifying hashes belongs to restore.
+    static func hasCompleteLayout(in parent: URL, deviceID: UUID) throws -> Bool {
+        try read(parent, coordinated: true) { directory in
+            let target = destination(in: directory, deviceID: deviceID)
+            let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            guard entries.contains(target.lastPathComponent) else { return false }
+            try read(target, coordinated: true) { folder in
+                try checkOwnership(of: folder, deviceID: deviceID, coordinateManifest: true)
+            }
+            return true
+        }
+    }
+
     struct Staged: Sendable {
         fileprivate let work: ArchiveFiles.Staged
         fileprivate let scratch: URL
@@ -296,12 +342,13 @@ enum CloudArchiveFiles {
     static func stage(_ input: LibraryArchive, images: PageImageStore, in parent: URL,
                       deviceID: UUID) throws -> Staged {
         try Task.checkCancellation()
+        try validateParent(parent)
         let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: parent, create: true)
         do {
             var archive = input
             archive.automaticOwner = deviceID
-            let work = try ArchiveFiles.stage(archive, images: images, in: scratch)
+            let work = try ArchiveFiles.stageInVerifiedDirectory(archive, images: images, in: scratch)
             return Staged(work: work, scratch: scratch, deviceID: deviceID,
                           destination: destination(in: parent, deviceID: deviceID))
         } catch {
@@ -312,29 +359,48 @@ enum CloudArchiveFiles {
 
     /// Checking the name alone is unsafe. An existing folder can contain a manual archive,
     /// another device's snapshot or extra user files. Never replace those or follow symlinks.
-    private static func checkOwnership(of folder: URL, deviceID: UUID) throws {
+    private static func checkOwnership(of folder: URL, deviceID: UUID, coordinateManifest: Bool = false) throws {
         let fm = FileManager.default
         func requireDirectory(_ url: URL) throws {
             let v = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard v.isDirectory == true, v.isSymbolicLink != true else { throw ArchiveError.unmanaged }
         }
         try requireDirectory(folder)
+        let contents = Set(try fm.contentsOfDirectory(atPath: folder.path))
+        guard contents.contains("manifest.json") || contents.contains(".manifest.json.icloud") else {
+            throw ArchiveError.corrupted
+        }
         let manifest = folder.appendingPathComponent("manifest.json")
-        _ = try ArchiveFiles.regularFile(manifest)
-        let archive = try JSONDecoder().decode(LibraryArchive.self, from: Data(contentsOf: manifest))
+        let archive = try read(manifest, coordinated: coordinateManifest) { file in
+            _ = try ArchiveFiles.regularFile(file)
+            let data = try Data(contentsOf: file)
+            do { return try JSONDecoder().decode(LibraryArchive.self, from: data) }
+            catch is DecodingError { throw ArchiveError.corrupted }
+        }
         guard archive.format == 1, archive.automaticOwner == deviceID else { throw ArchiveError.unmanaged }
         let pages = archive.documents.flatMap(\.pages)
         let names = Set(pages.map { $0.id.uuidString }).union(["manifest.json"])
         guard names.count == pages.count + 1,
-              Set(try fm.contentsOfDirectory(atPath: folder.path)) == names else { throw ArchiveError.unmanaged }
+              Set(archive.documents.map(\.id)).count == archive.documents.count,
+              Set(archive.folders.map(\.id)).count == archive.folders.count else { throw ArchiveError.corrupted }
+        let actual = Set(try fm.contentsOfDirectory(atPath: folder.path))
+        guard actual.isSubset(of: names) else { throw ArchiveError.unmanaged }
+        guard actual == names else { throw ArchiveError.corrupted }
         for page in pages {
             try Task.checkCancellation()
             let directory = folder.appendingPathComponent(page.id.uuidString, isDirectory: true)
             try requireDirectory(directory)
             let expected = PageImageStore.Kind.allCases.filter { $0 != .source || page.hasSource }
             let files = Set(expected.map { $0.rawValue + ".jpg" })
-            guard Set(try fm.contentsOfDirectory(atPath: directory.path)) == files else { throw ArchiveError.unmanaged }
-            for file in files { _ = try ArchiveFiles.regularFile(directory.appendingPathComponent(file)) }
+            let stored = Set(try fm.contentsOfDirectory(atPath: directory.path))
+            guard stored.isSubset(of: files) else { throw ArchiveError.unmanaged }
+            guard stored == files else { throw ArchiveError.corrupted }
+            for kind in expected {
+                guard let hash = page.digests[kind.rawValue], hash.utf8.count == 64,
+                      hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+                else { throw ArchiveError.corrupted }
+                _ = try ArchiveFiles.regularFile(directory.appendingPathComponent(kind.rawValue + ".jpg"))
+            }
         }
     }
 
