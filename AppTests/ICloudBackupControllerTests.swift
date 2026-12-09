@@ -164,6 +164,49 @@ final class ICloudBackupControllerTests: XCTestCase {
         XCTAssertFalse(f.make().enabled)
     }
 
+    @MainActor func testQuotaAndLocalDiskErrorsDoNotClaimSuccess() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        for (code, text) in [(NSUbiquitousFileNotUploadedDueToQuotaError, "iCloud 空间不足"),
+                             (NSFileWriteOutOfSpaceError, "本机空间不足")] {
+            let controller = ICloudBackupController(store: f.app.store, assembler: f.app.assembler,
+                stateDirectory: nil, hasCustomFolder: false,
+                environment: .init(identity: { Data([1]) }, open: {
+                    throw NSError(domain: NSCocoaErrorDomain, code: code)
+                }))
+            await controller.backUpNow()
+            XCTAssertTrue(controller.status.contains(text), controller.status)
+            XCTAssertTrue(controller.canRetry)
+            XCTAssertNil(controller.lastConfirmed)
+            controller.setEnabled(false)
+        }
+    }
+
+    @MainActor func testManualBackupRebuildsCorruptImagesWithoutOverwritingHistory() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let auto = f.make()
+        _ = try f.add()
+        await auto.backUpNow()
+        let old = try XCTUnwrap(auto.snapshots.first)
+        let slot = f.cloud.appendingPathComponent(old.deviceID.uuidString)
+        let items = try FileManager.default.contentsOfDirectory(at: slot, includingPropertiesForKeys: nil)
+        let blob = try XCTUnwrap(items.first { $0.pathExtension == "pfblob" })
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: blob)
+        await auto.backUpNow()
+        let repaired = try XCTUnwrap(auto.snapshots.first)
+        XCTAssertTrue(repaired.uploaded, auto.status)
+        XCTAssertNotEqual(repaired.deviceID, old.deviceID)
+        XCTAssertEqual(try Data(contentsOf: blob), damaged)
+        let drive = ICloudSnapshotStore(root: f.cloud)
+        XCTAssertNoThrow(try drive.verifyAvailableImages(repaired))
+        XCTAssertThrowsError(try drive.verifyAvailableImages(old))
+        let next = f.make()
+        await next.checkForChanges()
+        XCTAssertEqual(next.snapshots.count, 2)
+    }
+
     @MainActor func testShippedLicenseTextsAreReadable() throws {
         func notice(_ name: String) throws -> String {
             let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "txt"))

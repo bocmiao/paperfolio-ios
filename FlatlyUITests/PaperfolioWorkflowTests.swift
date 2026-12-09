@@ -277,35 +277,32 @@ final class PaperfolioWorkflowTests: XCTestCase {
         reveal(backup, in: app)
         backup.tap()
         let automatic = app.switches["archive.iCloud"].firstMatch
-        func expectAutomatic(_ expected: String) {
-            let ready = NSPredicate(format: "exists == true AND enabled == true AND value == %@", expected)
-            let observation = XCTNSPredicateExpectation(predicate: ready, object: automatic)
-            XCTAssertEqual(XCTWaiter.wait(for: [observation], timeout: 15), .completed)
-        }
-        func flipAutomatic() {
-            let control = automatic.switches.firstMatch
-            (control.exists && control.isHittable ? control : automatic).tap()
-        }
-        expectAutomatic("1")
-        XCTAssertFalse(app.buttons["archive.connectCloud"].exists)
         let wifi = app.switches["archive.iCloud.wifiOnly"].firstMatch
-        XCTAssertTrue(wifi.waitForExistence(timeout: 8))
+        func expectSwitch(_ row: XCUIElement, _ expected: String,
+                          file: StaticString = #filePath, line: UInt = #line) {
+            let ready = NSPredicate(format: "exists == true AND enabled == true AND value == %@", expected)
+            expectUIState(row, ready, file: file, line: line)
+        }
+        func flip(_ row: XCUIElement) {
+            let control = row.switches.firstMatch
+            (control.exists && control.isHittable ? control : row).tap()
+        }
+        expectSwitch(automatic, "1")
+        XCTAssertFalse(app.buttons["archive.connectCloud"].exists)
+        expectSwitch(wifi, "1")
         capture(app, name: "02-备份恢复")
-        let previousWiFi = wifi.value as? String
-        let wifiControl = wifi.switches.firstMatch
-        (wifiControl.exists && wifiControl.isHittable ? wifiControl : wifi).tap()
-        XCTAssertNotEqual(wifi.value as? String, previousWiFi)
-        flipAutomatic()
-        expectAutomatic("0")
-        XCTAssertFalse(wifi.exists)
+        flip(wifi)
+        expectSwitch(wifi, "0")
+        flip(automatic)
+        expectSwitch(automatic, "0")
+        expectUIState(wifi, NSPredicate(format: "exists == false"))
         let refresh = app.descendants(matching: .any).matching(identifier: "archive.iCloud.refresh").firstMatch
         XCTAssertTrue(refresh.waitForExistence(timeout: 8), "Turning off new backups must not hide history.")
-        flipAutomatic()
-        expectAutomatic("1")
-        XCTAssertTrue(wifi.waitForExistence(timeout: 8))
-        XCTAssertNotEqual(wifi.value as? String, previousWiFi)
+        flip(automatic)
+        expectSwitch(automatic, "1")
+        expectSwitch(wifi, "0")
         reveal(app.buttons["archive.manual.create"], in: app)
-        XCTAssertTrue(app.buttons["archive.manual.restore"].exists)
+        reveal(app.buttons["archive.manual.restore"], in: app)
         let advanced = app.buttons["archive.advanced"]
         reveal(advanced, in: app)
         advanced.tap()
@@ -328,14 +325,30 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let source = element("licenses.source")
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         capture(app, name: "28-开源许可")
+        let actionable = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+        let text = element("licenses.text")
         for key in ["thirdParty", "agpl", "pdf"] {
             let row = element("licenses." + key)
-            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            expectUIState(row, actionable)
+            // The detail title uses the same localized string as its NavigationLink.
+            // Scope Back to this sheet's current detail, not the library below it.
+            let title = row.label.isEmpty ? row.staticTexts.firstMatch.label : row.label
+            XCTAssertFalse(title.isEmpty, "Missing localized title for \(key)")
             row.tap()
-            XCTAssertTrue(element("licenses.text").waitForExistence(timeout: 10), "Missing bundled notice for \(key)")
-            app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(source.waitForExistence(timeout: 8))
+            XCTAssertTrue(text.waitForExistence(timeout: 10), "Missing bundled notice for \(key)")
+            let back = app.navigationBars[title].buttons.firstMatch
+            expectUIState(back, actionable)
+            back.tap()
+            expectUIState(text, NSPredicate(format: "exists == false"))
+            expectUIState(row, actionable)
         }
+    }
+
+    @MainActor private func expectUIState(_ element: XCUIElement, _ predicate: NSPredicate,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed,
+                       "Expected \(predicate) on \(element)", file: file, line: line)
     }
 
     @MainActor private func firstSampleCard(in app: XCUIApplication) -> XCUIElement {

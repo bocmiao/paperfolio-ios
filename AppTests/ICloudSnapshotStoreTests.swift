@@ -66,6 +66,63 @@ final class ICloudSnapshotStoreTests: XCTestCase {
         XCTAssertEqual(try restored.read(for: page, kind: .processed), Data("scan".utf8))
     }
 
+    func testInterruptedRestoreCanReuseVerifiedPagesWithoutOwningThemOnRollback() throws {
+        defer { try? fm.removeItem(at: base) }
+        let archive = try library(count: 2)
+        let snapshot = try save(archive)
+        let first = archive.documents[0].pages[0].id
+        let second = archive.documents[1].pages[0].id
+        // Simulate termination between preparing files and committing SwiftData on a new phone.
+        _ = try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: [])
+        XCTAssertThrowsError(try drive.prepare(snapshot, images: restored, existing: []))
+        let retry = try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: [])
+        XCTAssertEqual(retry.data.documents.count, 2)
+        XCTAssertTrue(retry.insertedFolders.isEmpty)
+        ArchiveFiles.rollback(retry.insertedFolders)
+        let missing = restored.url(for: second, kind: .thumb)
+        try fm.removeItem(at: missing)
+        let partial = try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: [])
+        XCTAssertEqual(partial.insertedFolders.map(\.path), [missing.path])
+        XCTAssertEqual(try restored.read(for: second, kind: .thumb), Data("scan".utf8))
+        ArchiveFiles.rollback(partial.insertedFolders)
+        XCTAssertFalse(fm.fileExists(atPath: missing.path))
+        XCTAssertEqual(try restored.read(for: first, kind: .thumb), Data("scan".utf8))
+        XCTAssertEqual(try restored.read(for: second, kind: .source), Data("scan".utf8))
+    }
+
+    func testRetryRejectsDatabasePagesUnrecognizedContentsAndMismatchedBytes() throws {
+        defer { try? fm.removeItem(at: base) }
+        let archive = try library()
+        let snapshot = try save(archive)
+        let id = archive.documents[0].pages[0].id
+        try restored.write(Data("scan".utf8), for: id, kind: .source)
+        XCTAssertThrowsError(try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: [id]))
+        let folder = restored.url(for: id, kind: .source).deletingLastPathComponent()
+        let unrelated = folder.appendingPathComponent(".unrelated")
+        try Data("keep".utf8).write(to: unrelated)
+        XCTAssertThrowsError(try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: []))
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data("keep".utf8))
+        try fm.removeItem(at: unrelated)
+        try restored.write(Data("diff".utf8), for: id, kind: .source)
+        XCTAssertThrowsError(try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: []))
+        XCTAssertEqual(try restored.read(for: id, kind: .source), Data("diff".utf8))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["source.jpg"])
+    }
+
+    func testFailedLaterPageRemovesOnlyNewFilesFromResumedDirectory() throws {
+        defer { try? fm.removeItem(at: base) }
+        let archive = try library(count: 2)
+        let snapshot = try save(archive)
+        let first = archive.documents[0].pages[0].id
+        let second = archive.documents[1].pages[0].id
+        try restored.write(Data("scan".utf8), for: first, kind: .source)
+        try restored.write(Data("keep".utf8), for: second, kind: .source)
+        XCTAssertThrowsError(try drive.prepare(snapshot, images: restored, existing: [], protectedPageIDs: []))
+        XCTAssertEqual(try restored.read(for: first, kind: .source), Data("scan".utf8))
+        XCTAssertEqual(try restored.read(for: second, kind: .source), Data("keep".utf8))
+        XCTAssertFalse(fm.fileExists(atPath: restored.url(for: first, kind: .thumb).path))
+    }
+
     func testEmptyChangedAndIncompleteWritesPreserveEarlierSnapshot() throws {
         defer { try? fm.removeItem(at: base) }
         let archive = try library()

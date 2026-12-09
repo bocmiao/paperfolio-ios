@@ -40,6 +40,7 @@ final class ICloudBackupController {
     private let file: URL?
     private var settings: Settings
     private(set) var busy = false
+    private(set) var readingHistory = false
     private(set) var status = ""
     private(set) var canRetry = false
     private(set) var snapshots: [ICloudSnapshotStore.Snapshot] = []
@@ -48,6 +49,7 @@ final class ICloudBackupController {
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var emptyLibraryChecks = 0
     @ObservationIgnored private var connected = true
     @ObservationIgnored private var unmetered = true
     @ObservationIgnored private var lastSeen: Data?
@@ -78,7 +80,7 @@ final class ICloudBackupController {
         self.lastSeen = identity
         let location = stateDirectory?.appendingPathComponent("cloud-history-v1.json")
         self.file = location
-        let existing = !store.documents.isEmpty || !store.recentlyDeleted.isEmpty
+        let existing = !store.libraryReadSucceeded || !store.documents.isEmpty || !store.recentlyDeleted.isEmpty
         if let location, FileManager.default.fileExists(atPath: location.path) {
             do {
                 settings = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: location))
@@ -157,6 +159,7 @@ final class ICloudBackupController {
 
     func identityChanged() {
         generation += 1
+        emptyLibraryChecks = 0
         workCancel?()
         delayed?.cancel()
         snapshots = []
@@ -169,7 +172,11 @@ final class ICloudBackupController {
     }
 
     func setEnabled(_ value: Bool) {
-        guard !busy else { return }
+        guard !busy || readingHistory else { return }
+        if readingHistory {
+            generation += 1
+            workCancel?()
+        }
         let identity = environment.identity()
         if identity != lastSeen {
             identityChanged()
@@ -193,7 +200,7 @@ final class ICloudBackupController {
     }
 
     func setWiFiOnly(_ value: Bool) {
-        guard !busy, !storageError else { return }
+        guard (!busy || readingHistory), !storageError else { return }
         settings.wifiOnly = value
         save()
         if enabled { schedule(after: 1) }
@@ -229,7 +236,7 @@ final class ICloudBackupController {
     func restore(_ snapshot: ICloudSnapshotStore.Snapshot) async { await run(.restore(snapshot)) }
     func checkForChanges() async { await run(.automatic) }
 
-    private enum Request {
+    private enum Request: Sendable {
         case discover, automatic, manual, restore(ICloudSnapshotStore.Snapshot)
         var writes: Bool {
             switch self { case .automatic, .manual: true; default: false }
@@ -258,6 +265,11 @@ final class ICloudBackupController {
         }
         if request.writes {
             guard !storageError, enabled, !needsApproval, account == settings.account else { return }
+            guard store.libraryReadSucceeded else {
+                status = "资料库暂时无法读取，已暂停备份。请解锁设备后重试。"
+                canRetry = true
+                return
+            }
             if case .automatic = request, !connected || (wifiOnly && !unmetered) {
                 status = connected ? "等待无线局域网，文稿已保存在本机。" : "网络不可用，联网后将自动重试。"
                 return
@@ -270,9 +282,11 @@ final class ICloudBackupController {
             !Task.isCancelled && generation == ticket && provider.identity() == account
         }
         busy = true
+        if case .discover = request { readingHistory = true }
         canRetry = false
         var retry = false
         defer {
+            readingHistory = false
             busy = false
             if pending { pending = false; schedule() }
             else if retry { retryLater() }
@@ -283,10 +297,14 @@ final class ICloudBackupController {
             let images = store.imageStore
             if case .restore(let target) = request {
                 guard snapshots.contains(where: { $0.id == target.id && $0.deviceID == target.deviceID }),
-                      !store.hasUnsavedChanges else { throw ArchiveError.changed }
+                      store.libraryReadSucceeded, !store.hasUnsavedChanges else { throw ArchiveError.changed }
                 status = "正在下载并校验备份…"
                 let existing = Set((store.documents + store.recentlyDeleted).map(\.id))
-                let prepared = try await background { try drive.prepare(target, images: images, existing: existing) }
+                guard let protectedPages = await store.pageMaintenanceSnapshot(),
+                      stillCurrent(), !store.hasUnsavedChanges else { throw ArchiveError.changed }
+                let prepared = try await background {
+                    try drive.prepare(target, images: images, existing: existing, protectedPageIDs: protectedPages)
+                }
                 do {
                     guard stillCurrent(), !store.hasUnsavedChanges else { throw ArchiveError.changed }
                     try store.restoreArchive(prepared.data)
@@ -311,11 +329,28 @@ final class ICloudBackupController {
             if !request.writes {
                 if !enabled || needsApproval || store.documents.isEmpty { status = idleMessage }
                 else if let current {
+                    if !current.uploaded {
+                        try await background { try drive.checkPendingUpload(current) }
+                        guard stillCurrent() else { throw CancellationError() }
+                    }
                     status = current.uploaded ? "最近一次备份已上传。" : "已写入本机，等待 iCloud 上传。"
                 } else { status = "没有找到本设备的当前备份。" }
                 return
             }
-            guard !store.documents.isEmpty else { status = "资料库为空，云端记录保持不变。"; return }
+            guard !store.documents.isEmpty else {
+                // On a new phone the cloud index can lag behind the first launch.
+                // Retry a few times, without creating or expiring any records.
+                if provider.monitorNetwork && records.isEmpty && emptyLibraryChecks < 3 {
+                    emptyLibraryChecks += 1
+                    status = "正在查找 iCloud 备份。保存新文稿后会自动备份。"
+                    retry = true
+                } else {
+                    status = records.isEmpty ? idleMessage : "已发现 iCloud 备份，可选择需要恢复的版本。"
+                    attempt = 0
+                }
+                return
+            }
+            emptyLibraryChecks = 0
             guard !storageError else { return }
             var snapshot = store.archiveSnapshot()
             // Empty documents can be left by a cancelled capture. They cannot block
@@ -324,7 +359,7 @@ final class ICloudBackupController {
             guard !snapshot.documents.isEmpty else { status = "还没有可备份的页面，保留云端记录。"; return }
             let input = snapshot
             func stable() -> Bool {
-                !store.hasUnsavedChanges && !snapshot.documents.contains { doc in
+                store.libraryReadSucceeded && !store.hasUnsavedChanges && !snapshot.documents.contains { doc in
                     doc.pages.contains { assembler.isRendering(pageID: $0.id) }
                 }
             }
@@ -332,14 +367,26 @@ final class ICloudBackupController {
             let digest = try await background { try CloudBackupCoordinator.fingerprint(input) }
             guard stillCurrent() else { throw CancellationError() }
             let latest: ICloudSnapshotStore.Snapshot
-            if let current, settings.digest == digest {
+            var slot = device
+            if let current, case .manual = request {
+                do {
+                    status = "正在校验已备份的页面…"
+                    try await background { try drive.verifyAvailableImages(current) }
+                } catch ArchiveError.corrupted {
+                    // Keep a damaged remote record untouched. Rebuild from the local library.
+                    slot = UUID()
+                }
+                guard stillCurrent() else { throw CancellationError() }
+            }
+            if let current, settings.digest == digest, slot == device {
                 latest = current
             } else {
                 status = "正在备份有变化的页面…"
                 let label = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+                let destination = slot
                 let staged = try await background {
                     guard provider.identity() == account else { throw CancellationError() }
-                    return try drive.stage(input, images: images, deviceID: device, deviceName: label)
+                    return try drive.stage(input, images: images, deviceID: destination, deviceName: label)
                 }
                 defer { staged.discard() }
                 var currentInput = store.archiveSnapshot()
@@ -351,6 +398,11 @@ final class ICloudBackupController {
                 }
                 guard stillCurrent() else { throw CancellationError() }
                 snapshots = [latest] + records.filter { $0.id != latest.id }
+                if destination != device {
+                    settings.deviceID = destination
+                    settings.lastPrune = nil
+                    settings.confirmed = nil
+                }
                 settings.digest = digest
                 settings.latest = latest.id
             }
@@ -363,11 +415,15 @@ final class ICloudBackupController {
                 retry = true
             }
             save()
+            if !latest.uploaded && !storageError {
+                try await background { try drive.checkPendingUpload(latest) }
+                guard stillCurrent() else { throw CancellationError() }
+            }
             if latest.uploaded, !storageError, Date().timeIntervalSince(settings.lastPrune ?? .distantPast) > 86400 {
                 let cutoff = Date().addingTimeInterval(-30 * 86400)
                 let removed = try? await background {
                     guard provider.identity() == account else { throw CancellationError() }
-                    return try drive.pruneHistory(deviceID: device, olderThan: cutoff)
+                    return try drive.pruneHistory(deviceID: latest.deviceID, olderThan: cutoff)
                 }
                 guard stillCurrent() else { return }
                 if let removed {
@@ -384,9 +440,12 @@ final class ICloudBackupController {
             if error is CancellationError || Task.isCancelled { return }
             if case ArchiveError.changed = error {
                 status = "资料正在更新，请等页面保存后重试。"
-            } else if (error as NSError).code == NSUbiquitousFileNotUploadedDueToQuotaError ||
+            } else if (error as NSError).domain == NSCocoaErrorDomain &&
+                        (error as NSError).code == NSUbiquitousFileNotUploadedDueToQuotaError {
+                status = "iCloud 空间不足，文稿仍保存在本机。请清理 iCloud 空间后重试。"
+            } else if (error as NSError).domain == NSCocoaErrorDomain &&
                         (error as NSError).code == NSFileWriteOutOfSpaceError {
-                status = "本机或 iCloud 空间不足。请清理空间后重试。"
+                status = "本机空间不足。请清理设备空间后重试。"
             } else {
                 status = "暂时无法完成操作。请检查 iCloud 云盘和网络。\(error.localizedDescription)"
             }

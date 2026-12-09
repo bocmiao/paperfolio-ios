@@ -1,4 +1,10 @@
 * text=auto
+# Keep the pinned npm distribution byte-identical on every platform.
+/FlatlyCore/Sources/FlatlyCore/PDFBindingResources/pdf-lib.min.js -text
+/LICENSE text eol=lf
+/LICENSES/*.txt text eol=lf
+/FlatlyApp/Resources/AGPL-3.0.txt text eol=lf
+/LICENSES/*.zip binary
 *.sh text eol=lf
 *.yml text eol=lf
 *.swift text eol=lf

@@ -139,6 +139,8 @@ enum ArchiveFiles {
 
     struct Prepared: Sendable {
         var data: LibraryArchive
+        // Rollback owns complete new directories and individual added files in resumed
+        // directories. It must never contain a directory that was already on disk.
         var insertedFolders: [URL]
         var skipped: Int
     }
@@ -207,7 +209,26 @@ enum ArchiveFiles {
         }
     }
 
+    /// An interrupted restore may have published verified page files before the database
+    /// transaction committed. Only a caller with a successful live database read may reuse them.
+    private static func verifiedFiles(in directory: URL, page: LibraryArchive.PageEntry,
+                                      kinds: [PageImageStore.Kind]) throws -> Set<String> {
+        let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else { throw ArchiveError.occupied }
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+        guard names.isSubset(of: Set(kinds.map { $0.rawValue + ".jpg" })) else { throw ArchiveError.occupied }
+        for kind in kinds where names.contains(kind.rawValue + ".jpg") {
+            let url = directory.appendingPathComponent(kind.rawValue + ".jpg")
+            _ = try regularFile(url)
+            guard let expected = page.digests[kind.rawValue], try digest(url) == expected else {
+                throw ArchiveError.occupied
+            }
+        }
+        return names
+    }
+
     static func prepare(_ input: LibraryArchive, images: PageImageStore, existing: Set<UUID>,
+                        protectedPageIDs: Set<UUID>? = nil,
                         copy: (LibraryArchive.PageEntry, PageImageStore.Kind, String, URL) throws -> Void) throws -> Prepared {
         let fm = FileManager.default
         var data = input
@@ -219,20 +240,47 @@ enum ArchiveFiles {
         try fm.createDirectory(at: images.rootDirectory, withIntermediateDirectories: true)
         let skipped = data.documents.filter { existing.contains($0.id) }.count
         data.documents.removeAll { existing.contains($0.id) }
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
         var created: [URL] = []
         do {
             for doc in data.documents {
                 for page in doc.pages {
                     try Task.checkCancellation()
                     let target = images.url(for: page.id, kind: .original).deletingLastPathComponent()
-                    guard !fm.fileExists(atPath: target.path) else { throw ArchiveError.occupied }
-                    try fm.createDirectory(at: target, withIntermediateDirectories: false)
-                    created.append(target)
-                    for kind in PageImageStore.Kind.allCases where kind != .source || page.hasSource {
+                    let resuming = fm.fileExists(atPath: target.path)
+                    guard protectedPageIDs?.contains(page.id) != true, !resuming || protectedPageIDs != nil else {
+                        throw ArchiveError.occupied
+                    }
+                    let kinds = PageImageStore.Kind.allCases.filter { $0 != .source || page.hasSource }
+                    let present = resuming ? try verifiedFiles(in: target, page: page, kinds: kinds) : []
+                    let missing = kinds.filter { !present.contains($0.rawValue + ".jpg") }
+                    guard !missing.isEmpty else { continue }
+                    // Never expose a partially downloaded image at the permanent page URL.
+                    let staged = scratch.appendingPathComponent(page.id.uuidString, isDirectory: true)
+                    try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+                    for kind in missing {
+                        try Task.checkCancellation()
                         guard let expected = page.digests[kind.rawValue] else { throw ArchiveError.corrupted }
-                        let copied = images.url(for: page.id, kind: kind)
+                        let copied = staged.appendingPathComponent(kind.rawValue + ".jpg")
                         try copy(page, kind, expected, copied)
+                        _ = try regularFile(copied)
                         guard try digest(copied) == expected else { throw ArchiveError.corrupted }
+                    }
+                    try Task.checkCancellation()
+                    if resuming {
+                        guard try verifiedFiles(in: target, page: page, kinds: kinds) == present else {
+                            throw ArchiveError.changed
+                        }
+                        for kind in missing {
+                            let url = images.url(for: page.id, kind: kind)
+                            try fm.moveItem(at: staged.appendingPathComponent(url.lastPathComponent), to: url)
+                            created.append(url)
+                        }
+                    } else {
+                        try fm.moveItem(at: staged, to: target)
+                        created.append(target)
                     }
                 }
             }

@@ -28,6 +28,8 @@ final class DocumentStore {
     /// Documents in Recently Deleted (`deletedAt` set), most recently deleted first.
     private(set) var recentlyDeleted: [ScanDocument] = []
     private(set) var folders: [Folder] = []
+    /// An unreadable database must never be mistaken for a new, empty library.
+    private(set) var libraryReadSucceeded = false
     /// True when a save failed and the user hasn't seen it yet; RootView shows an alert. The unsaved
     /// changes stay in the context and are written by the next successful save. Raised once per run
     /// of failures, and again for every new scan or import (`createDocument`, `addPages`) that can't
@@ -61,14 +63,19 @@ final class DocumentStore {
 
     func refresh() {
         let docDescriptor = FetchDescriptor<ScanDocument>(sortBy: [SortDescriptor(\.modifiedAt, order: .reverse)])
-        let all = (try? context.fetch(docDescriptor)) ?? []
+        let folderDescriptor = FetchDescriptor<Folder>(sortBy: [SortDescriptor(\.name)])
+        guard let all = try? context.fetch(docDescriptor),
+              let loadedFolders = try? context.fetch(folderDescriptor) else {
+            libraryReadSucceeded = false
+            return
+        }
+        libraryReadSucceeded = true
         // Split in memory (no #Predicate).
         documents = all.filter { $0.deletedAt == nil }
         recentlyDeleted = all
             .filter { $0.deletedAt != nil }
             .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
-        let folderDescriptor = FetchDescriptor<Folder>(sortBy: [SortDescriptor(\.name)])
-        folders = (try? context.fetch(folderDescriptor)) ?? []
+        folders = loadedFolders
     }
 
     /// A document in the library; nil once it was deleted (also while it is in Recently Deleted).

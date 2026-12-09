@@ -239,6 +239,9 @@ struct LibraryArchiveView: View {
 
     private var automatic: ICloudBackupController { services.cloudBackup.automatic }
     private var occupied: Bool { working || services.cloudBackup.busy || automatic.busy }
+    private var changingPreferencesBlocked: Bool {
+        working || services.cloudBackup.busy || (automatic.busy && !automatic.readingHistory)
+    }
 
     var body: some View {
         List {
@@ -316,14 +319,14 @@ struct LibraryArchiveView: View {
             )) {
                 Label("iCloud 自动备份", systemImage: "icloud")
             }
-            .disabled(occupied)
+            .disabled(changingPreferencesBlocked)
             .accessibilityIdentifier("archive.iCloud")
             if automatic.needsApproval {
                 Text("开启前请确认当前 iCloud 账户。确认前不会上传现有资料。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("仅保存在本机") { automatic.setEnabled(false) }
-                    .disabled(occupied)
+                    .disabled(changingPreferencesBlocked)
                     .accessibilityIdentifier("archive.iCloud.decline")
             }
             HStack(spacing: 10) {
@@ -354,7 +357,7 @@ struct LibraryArchiveView: View {
                 Toggle("仅在无线局域网下发起", isOn: Binding(
                     get: { automatic.wifiOnly }, set: { automatic.setWiFiOnly($0) }
                 ))
-                .disabled(occupied)
+                .disabled(changingPreferencesBlocked)
                 .accessibilityIdentifier("archive.iCloud.wifiOnly")
                 Button {
                     Task { await automatic.backUpNow() }

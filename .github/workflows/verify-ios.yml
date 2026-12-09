@@ -31,6 +31,12 @@ jobs:
       FLATLY_SKIP_PENCILKIT: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Check licenses and export corresponding source for this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/corresponding-source.py verify
+          python3 scripts/corresponding-source.py pack --ref "$GITHUB_SHA" --output "$RUNNER_TEMP/Paperfolio-source-$GITHUB_SHA.zip"
       - name: Prepare Xcode project
         id: prepare
         shell: bash

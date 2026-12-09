@@ -159,11 +159,16 @@ def pack(ref, dest):
     prefix = "Paperfolio-iOS/"
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "source.zip"
-        git("archive", "--format=zip", "--prefix=" + prefix, "--output=" + str(archive), commit)
+        # Git applies checkout conversion during archive, including for old commits
+        # predating our byte-preserving .gitattributes. Never normalize a hash input.
+        git("-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive",
+            "--format=zip", "--prefix=" + prefix, "--output=" + str(archive), commit)
         with zipfile.ZipFile(archive) as z:
             require(z.testzip() is None and z.comment.decode("ascii") == commit, "Archive identity mismatch")
             require({e.filename[len(prefix):] for e in z.infolist() if not e.is_dir()} == paths,
                     "Some tracked files were excluded from the export")
+            require(z.read(prefix + JS) == git("cat-file", "blob", commit + ":" + JS),
+                    "Archive changed the committed pdf-lib bytes")
             verify(lambda name: z.read(prefix + name))
         dest.parent.mkdir(parents=True, exist_ok=True)
         with archive.open("rb") as src, dest.open("xb") as dst:

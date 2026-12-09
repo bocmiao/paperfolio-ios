@@ -283,6 +283,46 @@ struct ICloudSnapshotStore: Sendable {
             values.ubiquitousItemHasUnresolvedConflicts == false
     }
 
+    // Validate locally available bytes on explicit backup. Do not force the user
+    // to download evicted iCloud photos just to back up a new scan.
+    func verifyAvailableImages(_ snapshot: Snapshot) throws {
+        let directory = slot(snapshot.deviceID)
+        let manifest = directory.appendingPathComponent(snapshot.checksum + ".pfsnapshot")
+        let record = try load(manifest, deviceID: snapshot.deviceID)
+        for (hash, size) in record.sizes {
+            try checkAccount()
+            let blob = directory.appendingPathComponent(hash + ".pfblob")
+            if try isEvicted(blob) { continue }
+            try read(blob) { file in
+                guard try Self.byteCount(file) == size, try ArchiveFiles.digest(file) == hash else {
+                    throw ArchiveError.corrupted
+                }
+            }
+        }
+    }
+
+    // A record with an upload error is still a valid local commit. Report the
+    // problem separately so a retry never republishes the same revision.
+    func checkPendingUpload(_ snapshot: Snapshot) throws {
+        guard cloud, !snapshot.uploaded else { return }
+        try checkAccount()
+        let directory = slot(snapshot.deviceID)
+        let manifest = directory.appendingPathComponent(snapshot.checksum + ".pfsnapshot")
+        func check(_ url: URL) throws {
+            try Task.checkCancellation()
+            let values = try url.resourceValues(forKeys: [.ubiquitousItemUploadingErrorKey,
+                                                           .ubiquitousItemHasUnresolvedConflictsKey])
+            if let error = values.ubiquitousItemUploadingError { throw error }
+            if values.ubiquitousItemHasUnresolvedConflicts == true { throw Failure.conflict }
+        }
+        try check(manifest)
+        let record = try load(manifest, deviceID: snapshot.deviceID)
+        for hash in record.sizes.keys {
+            try check(directory.appendingPathComponent(hash + ".pfblob"))
+        }
+        try checkAccount()
+    }
+
     private func confirmed(_ sizes: [String: Int64], manifest: URL, check: (URL) throws -> Bool) throws -> Bool {
         guard try check(manifest) else { return false }
         let folder = manifest.deletingLastPathComponent()
@@ -350,7 +390,8 @@ struct ICloudSnapshotStore: Sendable {
         return result.sorted { $0.createdAt > $1.createdAt }
     }
 
-    func prepare(_ snapshot: Snapshot, images: PageImageStore, existing: Set<UUID>) throws -> ArchiveFiles.Prepared {
+    func prepare(_ snapshot: Snapshot, images: PageImageStore, existing: Set<UUID>,
+                 protectedPageIDs: Set<UUID>? = nil) throws -> ArchiveFiles.Prepared {
         try ensureRoot()
         let directory = slot(snapshot.deviceID)
         try Self.validateDirectory(directory)
@@ -358,7 +399,8 @@ struct ICloudSnapshotStore: Sendable {
         let file = directory.appendingPathComponent(snapshot.checksum + ".pfsnapshot")
         let record = try load(file, deviceID: snapshot.deviceID)
         guard record.id == snapshot.id else { throw ArchiveError.changed }
-        return try ArchiveFiles.prepare(record.archive, images: images, existing: existing) { _, _, hash, copied in
+        return try ArchiveFiles.prepare(record.archive, images: images, existing: existing,
+                                        protectedPageIDs: protectedPageIDs) { _, _, hash, copied in
             try read(directory.appendingPathComponent(hash + ".pfblob")) { source in
                 guard try Self.byteCount(source) == record.sizes[hash] else { throw ArchiveError.corrupted }
                 try FileManager.default.copyItem(at: source, to: copied)
