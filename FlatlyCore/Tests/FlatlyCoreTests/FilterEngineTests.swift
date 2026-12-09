@@ -41,6 +41,42 @@ struct FilterEngineTests {
         #expect(Bitmap(out).bytes == Bitmap(page).bytes)
     }
 
+    @Test(arguments: [ScanFilter.color, .grayscale, .blackAndWhite])
+    func hardPhoneShadowKeepsThinInkVisibleAcrossBothSides(filter: ScanFilter) throws {
+        // The edge is much steeper than a lighting gradient. A broad blur alone
+        // leaves a dark band on the dim side or clips the ends of the lines.
+        let image = Synthetic.image(width: 1200, height: 900, background: Synthetic.gray(0.84)) { ctx in
+            ctx.setFillColor(Synthetic.gray(0.22))
+            ctx.fill(CGRect(x: 212, y: 80, width: 554, height: 740))
+            for y in stride(from: 150, through: 750, by: 40) {
+                ctx.setFillColor(Synthetic.gray(0.055))
+                ctx.fill(CGRect(x: 260, y: y, width: 506, height: 3))
+                ctx.setFillColor(Synthetic.gray(0.18))
+                ctx.fill(CGRect(x: 766, y: y, width: 300, height: 3))
+            }
+        }
+        let result = Bitmap(try engine.apply(filter, to: image))
+        for x in [400, 730, 900] {
+            let paper = result[x, 440].luminance
+            let ink = result[x, 428].luminance
+            #expect(paper > 218, "Dim paper at x=\(x)")
+            #expect(paper - ink > 100, "Lost a thin line at x=\(x)")
+        }
+    }
+
+    @Test(arguments: [ScanFilter.color, .grayscale, .blackAndWhite])
+    func reversePrintStaysWhiteOnDarkPaperBand(filter: ScanFilter) throws {
+        let image = Synthetic.image(width: 1200, height: 1000, background: Synthetic.gray(0.78)) { ctx in
+            ctx.setFillColor(Synthetic.gray(0.25))
+            ctx.fill(CGRect(x: 120, y: 475, width: 940, height: 50))
+            ctx.setFillColor(Synthetic.gray(0.85))
+            ctx.fill(CGRect(x: 724, y: 486, width: 4, height: 28))
+        }
+        let result = Bitmap(try engine.apply(filter, to: image))
+        #expect(result[400, 500].luminance < 120)
+        #expect(result[725, 500].luminance > 210)
+    }
+
     @Test func blackAndWhiteRemovesShadowAndKeepsText() throws {
         let (page, textRects) = Self.shadowedPage()
         // Sanity: the input really is shadowed on the right.

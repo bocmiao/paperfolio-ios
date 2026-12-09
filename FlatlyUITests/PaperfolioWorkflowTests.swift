@@ -30,8 +30,14 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let standard = app.buttons["adjustment.shadows.standard"]
         XCTAssertTrue(off.waitForExistence(timeout: 12))
         XCTAssertTrue(off.isSelected)
+        let enhance = app.buttons["adjustment.enhance"]
+        XCTAssertTrue(enhance.waitForExistence(timeout: 5))
+        let initiallyEnhanced = enhance.isSelected
+        enhance.tap()
+        XCTAssertNotEqual(enhance.isSelected, initiallyEnhanced)
         standard.tap()
         XCTAssertTrue(standard.isSelected)
+        XCTAssertNotEqual(enhance.isSelected, initiallyEnhanced)
         app.buttons["adjustment.compare.original"].tap()
         XCTAssertTrue(app.buttons["adjustment.compare.original"].isSelected)
         app.buttons["adjustment.cancel"].tap()
@@ -40,6 +46,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         adjust.tap()
         XCTAssertTrue(off.waitForExistence(timeout: 12))
         XCTAssertTrue(off.isSelected, "Cancelling must discard unsaved adjustments.")
+        XCTAssertEqual(enhance.isSelected, initiallyEnhanced)
         standard.tap()
         let export = app.buttons["adjustment.export"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: export)

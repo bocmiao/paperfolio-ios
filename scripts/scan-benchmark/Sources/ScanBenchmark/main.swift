@@ -43,6 +43,18 @@ func measure(_ photo: URL, results: URL) throws {
         .write(to: folder.appendingPathComponent("scan.json"))
     // Selecting a filter in the editor reloads the stored corrected original.
     let edited = try codec.decode(original)
+    // Separate controls on the same corrected pixels for visual inspection.
+    if name.hasPrefix("shade") || name == "page00411" || name == "invoice_02" {
+        let controls: [(String, WritableKeyPath<PageAdjustments, AdjustmentStrength>)] = [
+            ("brightness", \.brightness), ("shadows", \.shadows), ("sharpness", \.sharpness)
+        ]
+        for (control, key) in controls {
+            var recipe = PageRenderRecipe(captureQuality: quality)
+            recipe.adjustments[keyPath: key] = control == "brightness" ? .standard : .strong
+            let preview = try PageRenderer().render(edited, recipe: recipe)
+            try codec.jpegData(preview, quality: 0.90).write(to: folder.appendingPathComponent(control + ".jpg"))
+        }
+    }
     for filter in [ScanFilter.color, .blackAndWhite] {
         let recipe = PageRenderRecipe(filter: filter, captureQuality: quality)
         let raster = try PageRenderer().render(edited, recipe: recipe)

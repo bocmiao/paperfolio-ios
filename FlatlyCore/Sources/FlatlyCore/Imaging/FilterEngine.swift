@@ -17,11 +17,11 @@ public struct FilterEngine: Sendable {
     /// Upper bound for that white-point gain (the flattened paper is already ≈ 1).
     static let maximumWhiteGain: Double = 1.5
     /// `.color`/`.grayscale`: S-curve applied in sRGB-encoded space (x → y control points; with a
-    /// shoulder at 0.96). Darkens ink a little and lifts near-white paper.
+    /// shoulder at 0.975). Darkens ink a little and lifts near-white paper.
     static let toneCurve: [CGPoint] = [
         CGPoint(x: 0.25, y: 0.14),
         CGPoint(x: 0.5, y: 0.38),
-        CGPoint(x: 0.75, y: 0.78),
+        CGPoint(x: 0.78, y: 0.765),
     ]
     /// `.color`: mild saturation boost on top of the S-curve's own (≥ 1, never desaturate).
     static let colorSaturation: Float = 1.05
@@ -110,17 +110,26 @@ public struct FilterEngine: Sendable {
 
     // MARK: - Helpers
 
-    /// Divides the page by its per-channel paper estimate (→ paper ≈ 1 everywhere, no cast),
-    /// maps the paper level to white, then applies the S-curve. Result is clamped to [0, 1].
-    func flattenedAndToned(_ input: CIImage) throws -> CIImage {
-        let extent = input.extent
+    /// Strong manual shadow removal uses the same paper field without changing
+    /// the user's contrast, saturation or sharpening controls.
+    func removingCastShadows(_ image: CGImage) throws -> CGImage {
+        let corrected = try flattened(CIImage(cgImage: image))
+        return try CIContextProvider.render(clamped(corrected), colorSpace: image.rgbOutputColorSpace)
+    }
+
+    private func flattened(_ input: CIImage) throws -> CIImage {
         let background = try PaperBackgroundEstimator().estimate(input)
 
         // CIDivideBlendMode computes background / input → page / paper estimate.
         let divide = CIFilter.divideBlendMode()
         divide.inputImage = background
         divide.backgroundImage = input
-        let flattened = try output(of: divide, extent: extent)
+        return try output(of: divide, extent: input.extent)
+    }
+
+    func flattenedAndToned(_ input: CIImage) throws -> CIImage {
+        let extent = input.extent
+        let flattened = try flattened(input)
 
         // White point: the `whitePercentile` luminance of the flattened page → 1.
         let level = try luminancePercentile(flattened, Self.whitePercentile)
@@ -142,14 +151,14 @@ public struct FilterEngine: Sendable {
         let sharpen = CIFilter.unsharpMask()
         sharpen.inputImage = try output(of: encode, extent: extent).clampedToExtent()
         sharpen.radius = Float(min(1.65, max(0.65, max(extent.width, extent.height) / 1800)))
-        sharpen.intensity = 0.42
+        sharpen.intensity = 0.34
         let curve = CIFilter.toneCurve()
         curve.inputImage = try clamped(output(of: sharpen, extent: extent))
         curve.point0 = .zero
         curve.point1 = Self.toneCurve[0]
         curve.point2 = Self.toneCurve[1]
         curve.point3 = Self.toneCurve[2]
-        curve.point4 = CGPoint(x: 0.96, y: 1)
+        curve.point4 = CGPoint(x: 0.975, y: 1)
         let decode = CIFilter.sRGBToneCurveToLinear()
         decode.inputImage = try clamped(output(of: curve, extent: extent))
         return try output(of: decode, extent: extent)

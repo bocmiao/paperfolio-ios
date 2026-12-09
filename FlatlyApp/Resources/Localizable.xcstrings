@@ -719,6 +719,22 @@
         }
       }
     },
+    "智能增强": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto enhance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能增强"
+          }
+        }
+      }
+    },
     "图像调整": {
       "localizations": {
         "en": {

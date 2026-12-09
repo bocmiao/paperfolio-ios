@@ -11,9 +11,15 @@ public struct PageRenderer: Sendable {
         if let cropRect = recipe.cropRect, !Self.isFullRect(cropRect) {
             image = try ImageTransforms().crop(image, to: cropRect)
         }
-        image = try FilterEngine().apply(recipe.filter, to: image)
-        if recipe.adjustments != .none {
-            image = try adjusted(image, settings: recipe.adjustments)
+        var settings = recipe.adjustments
+        if recipe.filter == .original, settings.shadows == .strong {
+            image = try FilterEngine().removingCastShadows(image)
+            settings.shadows = .off
+        } else {
+            image = try FilterEngine().apply(recipe.filter, to: image)
+        }
+        if settings != .none {
+            image = try adjusted(image, settings: settings)
         }
         image = try ImageTransforms().rotate(image, by: recipe.rotation)
         if let signature = recipe.signature {

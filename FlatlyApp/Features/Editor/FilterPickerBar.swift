@@ -214,6 +214,7 @@ struct PageAdjustmentSheet: View {
     @State private var savedRecipe: PageRenderRecipe
     @State private var savedVersion: Int
     @State private var draft: PageRenderRecipe
+    @State private var filterBeforeEnhancement: ScanFilter = .original
     @State private var compareOriginal = false
     @State private var originalImage: CGImage?
     @State private var effect: Preview?
@@ -454,8 +455,22 @@ struct PageAdjustmentSheet: View {
                 Button("调整效果未载入，点此重试") { retry += 1 }
                     .font(.footnote)
             }
-            HStack {
-                Text("图像调整").font(.headline).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Button {
+                    if draft.filter == .color {
+                        draft.filter = filterBeforeEnhancement
+                    } else {
+                        filterBeforeEnhancement = draft.filter
+                        draft.filter = .color
+                    }
+                    compareOriginal = false
+                } label: {
+                    Label("智能增强", systemImage: draft.filter == .color ? "checkmark.circle.fill" : "wand.and.stars")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .accessibilityAddTraits(draft.filter == .color ? .isSelected : [])
+                .accessibilityIdentifier("adjustment.enhance")
                 Spacer()
                 Button("恢复原彩") {
                     draft = originalColour
@@ -592,6 +607,7 @@ struct PageAdjustmentSheet: View {
         savedVersion = services.assembler.imageVersion(pageID: pageID)
         savedRecipe = page.recipe
         draft = savedRecipe
+        filterBeforeEnhancement = .original
         compareOriginal = false
         retry += 1
     }

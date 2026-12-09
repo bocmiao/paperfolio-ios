@@ -7,9 +7,8 @@ import Vision
 
 /// Finds the document sheet in a photo.
 ///
-/// Strategy: `VNDetectDocumentSegmentationRequest` (returns a quad + confidence). If it fails or
-/// its confidence is low, fall back to `VNDetectRectanglesRequest` (largest high-confidence rect).
-/// If nothing is found, return `Quadrilateral.fullFrame` with `source: .fullFrame`.
+/// Prefer Vision segmentation, then rectangles. Check suspicious crops against the visible
+/// sheet edges and allow a four-sided paper outline to recover a missed still image.
 public struct DocumentDetector: Sendable {
     public init() {}
 
@@ -21,16 +20,13 @@ public struct DocumentDetector: Sendable {
     public func detect(in image: CGImage) throws -> DetectedDocument {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
 
-        if let segmented = try? segmentation(handler: handler) {
-            return crossChecked(segmented) { image }
-        }
-        if let rectangle = try? rectangles(handler: handler) {
-            return rectangle
-        }
-        return DetectedDocument(quad: .fullFrame, confidence: 0, source: .fullFrame)
+        let observed = (try? segmentation(handler: handler)) ?? (try? rectangles(handler: handler))
+        return crossChecked(observed) { image }
+            ?? DetectedDocument(quad: .fullFrame, confidence: 0, source: .fullFrame)
     }
 
-    /// Fast detection for live camera frames, with a thumbnail check for frame-spanning bands.
+    /// Keep Vision segmentation as a prerequisite for auto-shutter. A bright rectangle alone
+    /// can suggest a crop in still-image review but must never start a capture.
     ///
     /// - Parameters:
     ///   - pixelBuffer: a camera frame as delivered by the capture output (sensor orientation).
@@ -51,10 +47,17 @@ public struct DocumentDetector: Sendable {
 
     // MARK: - Private
 
-    private func crossChecked(_ segmented: DetectedDocument, image: () -> CGImage?) -> DetectedDocument {
-        guard PhotometricPaperOutline.shouldCheck(segmented.quad), let image = image(),
-              let raster = Self.grayscaleThumbnail(image),
-              let replacement = raster.replacement(for: segmented.quad) else { return segmented }
+    private func crossChecked(_ observed: DetectedDocument?, image: () -> CGImage?) -> DetectedDocument? {
+        let checkCorner = observed.map { $0.source == .segmentation && $0.confidence < 0.9 && $0.quad.area > 0.35 } ?? false
+        if let observed, !checkCorner, !PhotometricPaperOutline.shouldCheck(observed.quad) { return observed }
+        guard let image = image(), let raster = Self.grayscaleThumbnail(image) else { return observed }
+        if let observed, observed.source == .rectangles, raster.isShadowOnPrintedPage(observed.quad) {
+            return nil
+        }
+        if checkCorner, let observed, let corrected = raster.correctedFrameCorner(of: observed.quad) {
+            return DetectedDocument(quad: corrected, confidence: observed.confidence, source: .rectangles)
+        }
+        guard let replacement = raster.replacement(for: observed?.quad) else { return observed }
         // An outline supplied by image edges goes through the normal manual rectangle review.
         return DetectedDocument(quad: replacement.quad, confidence: replacement.confidence, source: .rectangles)
     }
@@ -63,16 +66,17 @@ public struct DocumentDetector: Sendable {
         let scale = min(1, CGFloat(PhotometricPaperOutline.maximumDimension) / CGFloat(max(image.width, image.height)))
         let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
         let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
-        var pixels = [UInt8](repeating: 0, count: width * height)
-        let rendered = pixels.withUnsafeMutableBytes { bytes in
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = rgba.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                              CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .medium
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        return rendered ? PhotometricPaperOutline(pixels: pixels, width: width, height: height) : nil
+        return rendered ? PhotometricPaperOutline(rgba: rgba, width: width, height: height) : nil
     }
 
     private func segmentation(handler: VNImageRequestHandler) throws -> DetectedDocument? {

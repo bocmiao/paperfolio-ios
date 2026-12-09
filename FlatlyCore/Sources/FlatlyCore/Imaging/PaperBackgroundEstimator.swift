@@ -132,8 +132,19 @@ struct PaperBackgroundEstimator: Sendable {
         white = (max(white.r / count, 1e-3), max(white.g / count, 1e-3), max(white.b / count, 1e-3))
         let whiteLum = max(1e-3, 0.2126 * white.r + 0.7152 * white.g + 0.0722 * white.b)
 
-        // Local upper envelope of luminance.
+        // A shaded half sheet has bright paper on one side. A dark table heading or
+        // reverse-print total has paper on opposite sides. Fill only the latter in
+        // the illumination model so the actual foreground is never divided by itself.
         let longest = max(width, height)
+        let anchors = Self.enclosingPaper(lum, width: width, height: height)
+        for (index, anchor) in anchors.enumerated() where anchor != index {
+            r[index] = Double(rgba[anchor * 4])
+            g[index] = Double(rgba[anchor * 4 + 1])
+            b[index] = Double(rgba[anchor * 4 + 2])
+            lum[index] = 0.2126 * r[index] + 0.7152 * g[index] + 0.0722 * b[index]
+        }
+
+        // Local upper envelope of luminance.
         let envelopeRadius = max(1, Int((Double(longest) * envelopeRadiusFraction).rounded()))
         let envelope = Self.maxFilter(lum, width: width, height: height, radius: envelopeRadius)
 
@@ -152,7 +163,7 @@ struct PaperBackgroundEstimator: Sendable {
             // A phone shadow can be much dimmer and bluer than the rest of the paper.
             // Its interior remains consistent over neighbouring cells. Exclude solid black
             // and coloured areas before letting them influence the local white point.
-            let neutral = 1 - Self.ramp(chroma, from: 0.38, to: 0.62)
+            let neutral = 1 - Self.ramp(chroma, from: 0.49, to: 0.68)
             localPaper[i] = neutral * Self.ramp(lum[i] / whiteLum, from: 0.010, to: 0.021)
         }
 
@@ -175,8 +186,9 @@ struct PaperBackgroundEstimator: Sendable {
         var out = [Float](repeating: 1, count: n * 4)
         for i in 0..<n {
             let den = near.w[i] + farWeight * far.w[i] + globalWeight
-            let smoothLum = (0.2126 * near.r[i] + 0.7152 * near.g[i] + 0.0722 * near.b[i])
-                / max(near.w[i], 1e-6)
+            let nearLum = 0.2126 * near.r[i] + 0.7152 * near.g[i] + 0.0722 * near.b[i]
+            let farLum = 0.2126 * far.r[i] + 0.7152 * far.g[i] + 0.0722 * far.b[i]
+            let smoothLum = (nearLum + farWeight * farLum + globalWeight * whiteLum) / den
             let change = abs(lum[i] - smoothLum) / max(lum[i], smoothLum, 1e-6)
             let support = localPaper[i] * Self.ramp(local[i], from: 0.35, to: 0.8)
             let correction = support * Self.ramp(change, from: 0.04, to: 0.18)
@@ -190,6 +202,30 @@ struct PaperBackgroundEstimator: Sendable {
             out[i * 4 + 3] = 1
         }
         return out
+    }
+
+    /// Look for narrow printed bands along both axes. Sample multiple widths because a
+    /// dark panel can contain bright digits, and its borders need not be perfectly level.
+    private static func enclosingPaper(_ values: [Double], width: Int, height: Int) -> [Int] {
+        var anchors = Array(values.indices)
+        let radius = max(2, max(width, height) / 16)
+        for i in values.indices {
+            let x = i % width, y = i / width
+            var brightest = values[i] * 1.6
+            for distance in stride(from: 2, through: radius, by: 2) {
+                func inspect(_ offset: Int) {
+                    let left = i - offset, right = i + offset
+                    let darker = values[left] < values[right] ? left : right
+                    if values[darker] > brightest {
+                        brightest = values[darker]
+                        anchors[i] = darker
+                    }
+                }
+                if x >= distance && x + distance < width { inspect(distance) }
+                if y >= distance && y + distance < height { inspect(distance * width) }
+            }
+        }
+        return anchors
     }
 
     /// 0 below `a`, 1 above `b`, linear in between.
