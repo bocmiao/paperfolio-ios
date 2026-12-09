@@ -48,10 +48,15 @@ public struct FilterEngine: Sendable {
 
     // MARK: - Pipelines
 
-    /// Use the lighting estimate before white clipping. The two document modes do
-    /// their own tone mapping and sharpening in one pass, independent of .color.
+    /// Printed pages start from the same white point as smart colour. For pencil,
+    /// sample the lighting-corrected signal *before* its white shoulder clips it.
     func detail(_ image: CGImage, pencil: Bool, additionalSharpness: AdjustmentStrength) throws -> CGImage {
-        let normalised = try clamped(flattened(CIImage(cgImage: image)))
+        let normalised: CIImage
+        if pencil {
+            normalised = try clamped(flattened(CIImage(cgImage: image)))
+        } else {
+            normalised = try color(image)
+        }
         let space = image.rgbOutputColorSpace
         let width = image.width, height = image.height, stride = image.width * 4
         var data = Data(count: stride * height)

@@ -12,10 +12,10 @@ enum DocumentDetailRaster {
         let radius = min(7, max(2, (max(width, height) + 360) / 720))
         let diameter = 2 * radius + 1
         let amount = min(3, max(0, extra))
-        let strength = (pencil ? 345 : 211) + amount * 36
-        let limit = (pencil ? 35 : 27) + amount * 4
-        let fine = (pencil ? 66 : 127) + amount * 18
-        let gamma = pencil ? 90 : 148
+        let strength = (pencil ? 384 : 102) + amount * 29
+        let limit = (pencil ? 42 : 22) + amount * 4
+        let fine = (pencil ? 94 : 152) + amount * 26
+        let gamma = pencil ? 86 : 26
         let tone = (0...255).map { y in
             // The shoulder tends to zero on white paper. Fade the gain near
             // black to avoid filling the interior of characters and numerals.
@@ -64,19 +64,22 @@ enum DocumentDetailRaster {
                 // letter counters open without a bright outer halo on dark bands.
                 let lift = min(10 + 2 * amount, max(0, value - max(close, mean) - 4) / 3)
                 let ink = min(limit, (broadInk * strength + narrowInk * fine + 128) >> 8)
-                var darken = tone[value] + ink - lift
-                if !pencil {
-                    // Fade very bright, featureless paper grain to white.
-                    darken -= min(6, max(0, value - 227) / 3)
-                }
+                let darken = tone[value] + ink - lift
                 let r = Int(pixels[p]), g = Int(pixels[p + 1]), b = Int(pixels[p + 2])
                 let minimum = min(r, g, b), maximum = max(r, g, b)
                 // Move channels together to protect the hue of stamps and marks.
                 let weight = max(56, 256 - 2 * (maximum - minimum))
-                let shift = min(minimum, value * 4 / 5, max(maximum - 255, darken * weight / 256))
-                pixels[p] = UInt8(r - shift)
-                pixels[p + 1] = UInt8(g - shift)
-                pixels[p + 2] = UInt8(b - shift)
+                let shift = min(minimum, value * 3 / 5, max(maximum - 255, darken * weight / 256))
+                // Lift blank paper only when local measurements do not support
+                // a mark. A gradual transition leaves faint graphite grey.
+                let flat = max(0, 15 - max(mean - value, close - value))
+                let neutral = max(0, min(16, 36 - (maximum - minimum)))
+                let pale = min(24, max(0, value - (pencil ? 216 : 224)))
+                let white = min(256, (flat * neutral * pale) / (pencil ? 18 : 20))
+                for channel in p..<(p + 3) {
+                    let adjusted = Int(pixels[channel]) - shift
+                    pixels[channel] = UInt8(adjusted + ((255 - adjusted) * white + 128) / 256)
+                }
             }
         }
     }
