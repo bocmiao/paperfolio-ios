@@ -42,7 +42,9 @@ struct VisionKitCaptureFlow: View {
 
     @ViewBuilder
     private var content: some View {
-        if isReviewing {
+        if isFinished {
+            Color.clear
+        } else if isReviewing {
             CaptureBatchReview(pages: pages, draft: draft, quality: batchQuality, targetDocument: targetDocument,
                                onCancel: discard, onSaved: { document in
                 Haptics.success()

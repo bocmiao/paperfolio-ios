@@ -204,16 +204,19 @@ struct CaptureBatchReview: View {
                 if let number = draft.savingPage {
                     savingProgress(pageNumber: number)
                 } else if pages.shots.indices.contains(index) {
+                    // GeometryReader can lay out one last frame after discard emptied the queue.
+                    let position = index
+                    let shotID = pages.shots[position].id
                     GeometryReader { geometry in
                         if geometry.size.width > geometry.size.height && geometry.size.height < 480 {
                             HStack(spacing: 0) {
-                                pageCanvas
-                                ScrollView { controls }.frame(width: min(geometry.size.width * 0.37, 280))
+                                pageCanvas(shotID, position: position)
+                                ScrollView { controls(shotID) }.frame(width: min(geometry.size.width * 0.37, 280))
                             }
                         } else {
                             VStack(spacing: 0) {
-                                pageCanvas
-                                controls
+                                pageCanvas(shotID, position: position)
+                                controls(shotID)
                             }
                         }
                     }
@@ -273,16 +276,15 @@ struct CaptureBatchReview: View {
         return CaptureProgressView(title: title, fraction: fraction)
     }
 
-    private var pageCanvas: some View {
-        let shot = pages.shots[index]
-        return CaptureReviewPage(pages: pages, shotID: shot.id, index: index, outline: $draft.outlines[shot.id],
-                                 preview: preview, systemScan: returnToCamera == nil, quality: quality)
-            .id(shot.id)
+    private func pageCanvas(_ shotID: UUID, position: Int) -> some View {
+        CaptureReviewPage(pages: pages, shotID: shotID, index: position, outline: $draft.outlines[shotID],
+                          preview: preview, systemScan: returnToCamera == nil, quality: quality)
+            .id(shotID)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
     }
 
-    private var controls: some View {
+    private func controls(_ shotID: UUID) -> some View {
         VStack(spacing: 6) {
             Picker("页面显示", selection: $preview) {
                 Text("调整边界").tag(false)
@@ -313,7 +315,7 @@ struct CaptureBatchReview: View {
                     .accessibilityIdentifier("scan.review.delete")
             }
             if pages.count > 1 {
-                CapturePageStrip(pages: pages, selection: pages.shots[index].id, identifierPrefix: "scan.review.page") {
+                CapturePageStrip(pages: pages, selection: shotID, identifierPrefix: "scan.review.page") {
                     draft.selection = $0
                 }
             }
