@@ -154,11 +154,8 @@ struct DocumentCameraScreen: View {
             if let message = new?.message { announce(message, interrupting: true) }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: controller.captureCount)
-        .alert(Text("Discard Scanned Pages?"), isPresented: $isCancelDialogPresented) {
-            Button("Discard All Pages", role: .destructive, action: onCancel)
-            Button("Keep Scanning", role: .cancel) {}
-                .accessibilityIdentifier("camera.keepScanning")
-        }
+        .modifier(DiscardScanConfirmation(isPresented: $isCancelDialogPresented, count: pages.count,
+                                          resumeTitle: "Keep Scanning", onDiscard: onCancel))
         // An opaque background keeps the live feed from showing through the pages sheet.
         // Finish Scanning only closes the sheet; Done runs from onDismiss, once the sheet is gone,
         // so the screen is never replaced while its sheet is still up.

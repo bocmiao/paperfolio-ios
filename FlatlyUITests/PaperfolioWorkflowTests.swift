@@ -334,6 +334,8 @@ extension PaperfolioWorkflowTests {
 
     @MainActor func testSystemScanReviewCanDiscardWithoutCreatingADocument() {
         let app = launch(samples: false, arguments: ["-cameraMode", "apple"])
+        let empty = app.descendants(matching: .any).matching(identifier: "library.emptyState").firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 15))
         app.buttons["library.scanButton"].tap()
         let sample = app.buttons["scan.useSample"]
         XCTAssertTrue(sample.waitForExistence(timeout: 12))
@@ -342,17 +344,21 @@ extension PaperfolioWorkflowTests {
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["scan.review.fullFrame"].isEnabled)
         let cancel = app.buttons["scan.review.cancel"]
-        let confirmation = app.alerts["放弃已拍页面？"].firstMatch
+        let confirmation = app.buttons["scan.discard.confirm"]
         cancel.tap()
         XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
-        confirmation.buttons.matching(NSPredicate(format: "label == %@", "继续编辑")).firstMatch.tap()
+        app.buttons["scan.discard.continue"].tap()
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmation)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed)
         XCTAssertTrue(handle.isHittable)
         cancel.tap()
         XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
-        confirmation.buttons.matching(NSPredicate(format: "label == %@", "放弃所有页面")).firstMatch.tap()
-        XCTAssertTrue(app.buttons["library.empty.importPhotos"].waitForExistence(timeout: 12))
+        confirmation.tap()
+        let returned = empty.waitForExistence(timeout: 15)
+        capture(app, name: "22-放弃扫描后的资料库")
+        XCTAssertTrue(returned)
+        XCTAssertFalse(handle.exists)
+        XCTAssertTrue(app.buttons["library.scanButton"].isHittable)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "library.documentCard").firstMatch.exists)
     }
 
@@ -391,16 +397,16 @@ extension PaperfolioWorkflowTests {
         let last = app.descendants(matching: .any).matching(identifier: "camera.pages.image.2").firstMatch
         let first = app.descendants(matching: .any).matching(identifier: "camera.pages.image.1").firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 20))
+        capture(app, name: "16-拍摄原图与逐页预览")
         XCTAssertGreaterThan(last.frame.width, app.frame.width * 0.7)
         XCTAssertGreaterThan(last.frame.height, app.frame.height * 0.35)
         app.buttons["camera.pages.select.1"].tap()
         XCTAssertTrue(first.waitForExistence(timeout: 10))
-        capture(app, name: "16-拍摄原图与逐页预览")
         first.swipeLeft()
         XCTAssertTrue(last.waitForExistence(timeout: 10))
         app.buttons["camera.pages.keepScanning"].tap()
         app.buttons["camera.cancel"].tap()
-        let discard = app.alerts["放弃已拍页面？"].buttons["放弃所有页面"]
+        let discard = app.buttons["scan.discard.confirm"]
         XCTAssertTrue(discard.waitForExistence(timeout: 8))
         discard.tap()
         XCTAssertTrue(scanner.waitForExistence(timeout: 10))

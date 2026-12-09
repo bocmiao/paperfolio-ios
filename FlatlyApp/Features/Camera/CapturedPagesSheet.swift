@@ -101,6 +101,8 @@ struct CapturePageStrip: View {
     let selection: UUID
     let identifierPrefix: String
     let onSelect: (UUID) -> Void
+    private static let thumbnailHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .caption) private var numberHeight: CGFloat = 20
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -119,7 +121,7 @@ struct CapturePageStrip: View {
                                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
                                     }
                                 }
-                                .frame(width: 48, height: 50)
+                                .frame(width: 48, height: Self.thumbnailHeight)
                                 .overlay {
                                     RoundedRectangle(cornerRadius: 5)
                                         .strokeBorder(selection == shot.id ? Color.accentColor : .clear, lineWidth: 2)
@@ -139,6 +141,8 @@ struct CapturePageStrip: View {
             .scrollIndicators(.hidden)
             .onChange(of: selection, initial: true) { _, id in proxy.scrollTo(id, anchor: .center) }
         }
+        // A horizontal ScrollView can otherwise take half the canvas height in the surrounding VStack.
+        .frame(height: Self.thumbnailHeight + 2 + numberHeight)
     }
 }
 

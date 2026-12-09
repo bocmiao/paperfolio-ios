@@ -219,10 +219,6 @@ struct CaptureBatchReview: View {
                     }
                 }
             }
-            .alert("Discard Scanned Pages?", isPresented: $discarding) {
-                Button("Keep Editing", role: .cancel) {}
-                Button("Discard All Pages", role: .destructive, action: onCancel)
-            }
             .navigationTitle("调整扫描页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -253,6 +249,8 @@ struct CaptureBatchReview: View {
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled()
+        .modifier(DiscardScanConfirmation(isPresented: $discarding, count: pages.count,
+                                          resumeTitle: "Keep Editing", onDiscard: onCancel))
         .confirmationDialog("移除当前扫描页？", isPresented: $deleting, titleVisibility: .visible) {
             Button("移除此页", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
@@ -338,6 +336,48 @@ struct CaptureBatchReview: View {
         pages.remove(id, processor: services.processor)
         draft.outlines[id] = nil
         draft.selection = pages.shots[min(position, pages.count - 1)].id
+    }
+}
+
+/// Wait for the confirmation sheet to leave before closing its full-screen camera parent.
+struct DiscardScanConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let count: Int
+    let resumeTitle: LocalizedStringKey
+    let onDiscard: () -> Void
+    @State private var confirmed = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented, onDismiss: {
+            guard confirmed else { return }
+            confirmed = false
+            onDiscard()
+        }) {
+            VStack(spacing: 14) {
+                Text("Discard Scanned Pages?").font(.title3.bold())
+                Text("本次拍摄的 \(count) 页和调整记录将被删除。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button(role: .destructive) {
+                    confirmed = true
+                    isPresented = false
+                } label: {
+                    Text("Discard All Pages").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("scan.discard.confirm")
+                Button { isPresented = false } label: {
+                    Text(resumeTitle).frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("scan.discard.continue")
+            }
+            .controlSize(.large)
+            .multilineTextAlignment(.center)
+            .padding(20)
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(292), .large])
+            .presentationDragIndicator(.visible)
+        }
     }
 }
 
