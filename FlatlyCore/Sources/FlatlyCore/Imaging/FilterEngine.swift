@@ -37,6 +37,8 @@ public struct FilterEngine: Sendable {
             return image
         case .color:
             return try CIContextProvider.render(color(image), colorSpace: image.rgbOutputColorSpace)
+        case .enhanceAndSharpen, .lightText:
+            return try detail(image, pencil: filter == .lightText, additionalSharpness: .off)
         case .grayscale:
             return try CIContextProvider.render(grayscale(image))
         case .blackAndWhite:
@@ -45,6 +47,25 @@ public struct FilterEngine: Sendable {
     }
 
     // MARK: - Pipelines
+
+    /// Use the lighting estimate before white clipping. The two document modes do
+    /// their own tone mapping and sharpening in one pass, independent of .color.
+    func detail(_ image: CGImage, pencil: Bool, additionalSharpness: AdjustmentStrength) throws -> CGImage {
+        let normalised = try clamped(flattened(CIImage(cgImage: image)))
+        let space = image.rgbOutputColorSpace
+        let width = image.width, height = image.height, stride = image.width * 4
+        var data = Data(count: stride * height)
+        try data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            guard let start = bytes.baseAddress else { throw FlatlyCoreError.invalidImage }
+            CIContextProvider.shared.render(normalised, toBitmap: start, rowBytes: stride,
+                                            bounds: normalised.extent, format: .RGBA8, colorSpace: space)
+            try DocumentDetailRaster.apply(bytes.bindMemory(to: UInt8.self), width: width, height: height,
+                                           pencil: pencil, extra: additionalSharpness.rawValue)
+        }
+        let result = CIImage(bitmapData: data, bytesPerRow: stride, size: normalised.extent.size,
+                             format: .RGBA8, colorSpace: space)
+        return try CIContextProvider.render(result, colorSpace: space)
+    }
 
     /// "Magic colour": illumination flattening (per channel, so colour casts go too), white point,
     /// gentle S-curve, mild saturation boost.

@@ -16,7 +16,11 @@ public struct PageRenderer: Sendable {
             image = try BookPageFlattener().flatten(image)
         }
         var settings = recipe.adjustments
-        if recipe.filter == .original, settings.shadows == .strong {
+        if recipe.filter == .enhanceAndSharpen || recipe.filter == .lightText {
+            image = try FilterEngine().detail(image, pencil: recipe.filter == .lightText,
+                                              additionalSharpness: settings.sharpness)
+            settings.sharpness = .off
+        } else if recipe.filter == .original, settings.shadows == .strong {
             image = try FilterEngine().removingCastShadows(image)
             settings.shadows = .off
         } else {

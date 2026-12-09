@@ -2,6 +2,10 @@ name: Measure scan quality
 on:
   workflow_dispatch:
     inputs:
+      compare_detail:
+        description: Compare colour, enhance and sharpen, and light text filters only
+        type: boolean
+        default: false
       compact:
         description: Keep balanced PDFs, geometry and crop digests only
         type: boolean
@@ -62,11 +66,16 @@ jobs:
           REFERENCE_BUILD: ${{ inputs.reference }}
           BUILD3: ${{ inputs.build3 }}
           COMPACT: ${{ inputs.compact }}
+          COMPARE_DETAIL: ${{ inputs.compare_detail }}
         run: |
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
           xcodebuild -version
           flags=(-c release --package-path scripts/scan-benchmark)
+          if [[ "$COMPARE_DETAIL" == true && ( "$BUILD3" == true || "$REFERENCE_BUILD" == true ) ]]; then
+            echo "::error::Detail filters require a revision that contains them."
+            exit 1
+          fi
           if [[ "$BUILD3" == true ]]; then
             cp -R scripts/scan-benchmark/. baseline/scripts/scan-benchmark/
             cd baseline

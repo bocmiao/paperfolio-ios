@@ -16,6 +16,7 @@ for photo in files {
 func measure(_ photo: URL, results: URL) throws {
     let codec = ImageCodec()
     let compact = ProcessInfo.processInfo.environment["COMPACT"] == "true"
+    let compareDetail = ProcessInfo.processInfo.environment["COMPARE_DETAIL"] == "true"
     let name = photo.deletingPathExtension().lastPathComponent
     let folder = results.appendingPathComponent(name)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -50,7 +51,7 @@ func measure(_ photo: URL, results: URL) throws {
     // Selecting a filter in the editor reloads the stored corrected original.
     let edited = try codec.decode(original)
     #if MEASURE_GEOMETRY
-    if full || name == "book2" || name.hasPrefix("page") {
+    if !compareDetail && (full || name == "book2" || name.hasPrefix("page")) {
         let flat = try BookPageFlattener().flatten(edited)
         let changed = !(edited === flat)
         try Data((changed ? "applied" : "unchanged").utf8).write(to: folder.appendingPathComponent("geometry.txt"))
@@ -73,7 +74,12 @@ func measure(_ photo: URL, results: URL) throws {
             try codec.jpegData(preview, quality: 0.90).write(to: folder.appendingPathComponent(control + ".jpg"))
         }
     }
-    for filter in [ScanFilter.color, .blackAndWhite] {
+    #if BUILD_THREE || REFERENCE_BUILD
+    let filters: [ScanFilter] = [.color, .blackAndWhite]
+    #else
+    let filters: [ScanFilter] = compareDetail ? [.color, .enhanceAndSharpen, .lightText] : [.color, .blackAndWhite]
+    #endif
+    for filter in filters {
         let recipe = PageRenderRecipe(filter: filter, captureQuality: quality)
         let raster = try PageRenderer().render(edited, recipe: recipe)
         #if REFERENCE_BUILD
