@@ -650,10 +650,6 @@
 			isa = PBXBuildFile;
 			fileRef = 8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */;
 		};
-		D9F996E6A90C58CBB61546A3 /* QRCodeMakerWorkspace.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = 689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */;
-		};
 		F31FDF5F849C4354AF6D9C74 /* WorkspaceBar.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */;
@@ -1737,12 +1733,6 @@
 			path = ReadingDesk.swift;
 			sourceTree = "<group>";
 		};
-		689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = QRCodeMakerWorkspace.swift;
-			sourceTree = "<group>";
-		};
 		3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -2203,7 +2193,6 @@
 				D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */,
 				A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */,
 				8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */,
-				689E9F654604F79963C7E1BE /* QRCodeMakerWorkspace.swift */,
 				3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */,
 			);
 			path = Workspace;
@@ -2621,7 +2610,6 @@
 				CC679B2ABC96E2340A59777B /* PDFDeskView.swift */,
 				8B0F48A475F4A5454B087BD0 /* LongImageDesk.swift */,
 				4B06899E5F9BAB01A80337A6 /* ReadingDesk.swift */,
-				D9F996E6A90C58CBB61546A3 /* QRCodeMakerWorkspace.swift */,
 				F31FDF5F849C4354AF6D9C74 /* WorkspaceBar.swift */,
 				DD189C55E9451AB42FC394E9 /* DocumentStore.swift */,
 				409CC6A50435A70D2088A51B /* ModelContainerFactory.swift */,

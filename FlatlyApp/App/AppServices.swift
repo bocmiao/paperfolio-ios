@@ -10,14 +10,19 @@ final class AppServices {
     let store: DocumentStore
     let processor: ScanProcessor
     let assembler: DocumentAssembler
+    let cloudBackup: CloudBackupCoordinator
     /// Set by the first `runStartupMaintenance()` call, before its first `await`; every later call
     /// returns at once (see there).
     @ObservationIgnored private var didRunStartupMaintenance = false
 
-    init(store: DocumentStore, processor: ScanProcessor) {
+    init(store: DocumentStore, processor: ScanProcessor, persistentBackup: Bool = false) {
         self.store = store
         self.processor = processor
-        self.assembler = DocumentAssembler(store: store, processor: processor)
+        let assembler = DocumentAssembler(store: store, processor: processor)
+        self.assembler = assembler
+        let backup = CloudBackupCoordinator(store: store, assembler: assembler, persistent: persistentBackup)
+        self.cloudBackup = backup
+        store.onLibraryCommit = { [weak backup] in backup?.schedule() }
         // Exports and PDF import copies left by a previous run (e.g. an import interrupted by a
         // kill). Done here, before any view exists, so it can never race an export or an import
         // (removing small tmp folders is cheap).
@@ -74,7 +79,7 @@ final class AppServices {
         let container = try ModelContainerFactory.makePersistent()
         let imageStore = PageImageStore(rootDirectory: try PageImageStore.defaultRoot())
         let store = DocumentStore(container: container, imageStore: imageStore)
-        return AppServices(store: store, processor: ScanProcessor(imageStore: imageStore))
+        return AppServices(store: store, processor: ScanProcessor(imageStore: imageStore), persistentBackup: true)
     }
 
     /// In-memory wiring for previews and UI tests (set FLATLY_UI_TESTING=1).

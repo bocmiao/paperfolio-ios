@@ -9,10 +9,8 @@ let package = Package(
         .library(name: "FlatlyCore", targets: ["FlatlyCore"])
     ],
     targets: [
-        .target(name: "CQRCode", publicHeadersPath: "include"),
         .target(
             name: "FlatlyCore",
-            dependencies: ["CQRCode"],
             resources: [.copy("PDFBindingResources")],
             linkerSettings: [.linkedFramework("JavaScriptCore")]
         ),

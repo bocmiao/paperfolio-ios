@@ -233,6 +233,8 @@ final class ScreenshotTests: XCTestCase {
         let app = launch()
         openPage(1, ofDocument: leaseTitle, in: app)
         tap("editor.filterButton", in: app)
+        let strip = element(id: "editor.filterStrip", in: app)
+        if !element(id: "editor.filter.blackAndWhite", in: app).isHittable { strip.swipeLeft() }
         tap("editor.filter.blackAndWhite", in: app)
         capture("22-filter-apply-all", in: app, after: ["editor.applyFilterToAllButton"])
         tap("editor.applyFilterToAllButton", in: app)
@@ -253,11 +255,13 @@ final class ScreenshotTests: XCTestCase {
         openPage(1, ofDocument: leaseTitle, in: app)
         tap("editor.filterButton", in: app)
         capture("21-editor-large-text", in: app, after: ["editor.filter.blackAndWhite", "editor.filterCaption"])
-        // Four equal tiles spanning the row (names wrap instead of shrinking).
+        // Fixed-width tiles remain legible. Every preset is reachable by scrolling the strip.
         let first = element(id: "editor.filter.original", in: app).frame
-        let last = element(id: "editor.filter.blackAndWhite", in: app).frame
-        XCTAssertEqual(first.width, last.width, accuracy: 2, "Filter tiles should be equal width.")
-        XCTAssertGreaterThan(last.maxX, app.windows.firstMatch.frame.width * 0.85, "Filter tiles should span the row.")
+        let last = element(id: "editor.filter.blackAndWhite", in: app)
+        let strip = element(id: "editor.filterStrip", in: app)
+        if !last.isHittable { strip.swipeLeft() }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertEqual(first.width, last.frame.width, accuracy: 2, "Filter tiles should be equal width.")
     }
 
     /// The invoice's first page was imported from a desk photo, so this shows the photo with the

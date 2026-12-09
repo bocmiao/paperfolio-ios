@@ -91,6 +91,7 @@ struct RootView: View {
             store.retryFailedSave()
         case .active:
             lock.sceneDidBecomeActive()
+            services.cloudBackup.schedule()
         default:
             break
         }

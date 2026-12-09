@@ -33,6 +33,8 @@ struct LibraryArchive: Codable, Sendable, Equatable {
     var folders: [FolderEntry]
     var documents: [DocumentEntry]
     var deliverySettings: [String: Data]
+    // Absent in manual archives and archives made before automatic folder backups.
+    var automaticOwner: UUID? = nil
 
     static func includesSetting(_ key: String, for documentIDs: Set<UUID>) -> Bool {
         if key == "paperfolio.delivery.templates" { return true }
@@ -44,7 +46,7 @@ struct LibraryArchive: Codable, Sendable, Equatable {
 }
 
 enum ArchiveError: LocalizedError {
-    case format, duplicate, corrupted, occupied, notFolder, changed
+    case format, duplicate, corrupted, occupied, notFolder, changed, unmanaged
     var errorDescription: String? {
         switch self {
         case .format: "无法读取这个备份版本。"
@@ -53,6 +55,7 @@ enum ArchiveError: LocalizedError {
         case .occupied: "资料库中已有同编号的页面，恢复已取消。"
         case .notFolder: "请选择包含 manifest.json 的纸序备份文件夹。"
         case .changed: "资料在备份期间发生变化。请等页面处理完成后重新备份。"
+        case .unmanaged: "目标中有其他文件或不属于本机的备份。请另选文件夹，原有内容会保留。"
         }
     }
 }
@@ -145,6 +148,7 @@ enum ArchiveFiles {
     }
 
     static func stage(_ input: LibraryArchive, images: PageImageStore, in parent: URL) throws -> Staged {
+        try Task.checkCancellation()
         let fm = FileManager.default
         var data = input
         let stamp = UUID().uuidString
@@ -159,24 +163,31 @@ enum ArchiveFiles {
                 let target = staging.appendingPathComponent(page.id.uuidString, isDirectory: true)
                 try fm.createDirectory(at: target, withIntermediateDirectories: false)
                 for kind in PageImageStore.Kind.allCases where kind != .source || page.hasSource {
+                    try Task.checkCancellation()
                     let source = images.url(for: page.id, kind: kind)
+                    _ = try regularFile(source)
                     let file = target.appendingPathComponent(kind.rawValue + ".jpg")
                     try fm.copyItem(at: source, to: file)
                     data.documents[docIndex].pages[pageIndex].digests[kind.rawValue] = try digest(file)
                 }
             }
         }
+        try Task.checkCancellation()
         try JSONEncoder().encode(data).write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
         complete = true
         return Staged(temporary: staging, destination: destination)
     }
 
-    static func prepare(from folder: URL, images: PageImageStore, existing: Set<UUID>) throws -> Prepared {
+    static func prepare(from folder: URL, images: PageImageStore, existing: Set<UUID>,
+                        coordinated: Bool = false) throws -> Prepared {
+        try Task.checkCancellation()
         let fm = FileManager.default
         let manifest = folder.appendingPathComponent("manifest.json")
-        guard fm.fileExists(atPath: manifest.path) else { throw ArchiveError.notFolder }
-        _ = try regularFile(manifest)
-        var data = try JSONDecoder().decode(LibraryArchive.self, from: Data(contentsOf: manifest))
+        var data = try CloudArchiveFiles.read(manifest, coordinated: coordinated) { file in
+            guard fm.fileExists(atPath: file.path) else { throw ArchiveError.notFolder }
+            _ = try regularFile(file)
+            return try JSONDecoder().decode(LibraryArchive.self, from: Data(contentsOf: file))
+        }
         guard data.format == 1 else { throw ArchiveError.format }
         let everyPage = data.documents.flatMap(\.pages).map(\.id)
         guard Set(data.folders.map(\.id)).count == data.folders.count,
@@ -189,6 +200,7 @@ enum ArchiveFiles {
         do {
             for doc in data.documents {
                 for page in doc.pages {
+                    try Task.checkCancellation()
                     let source = folder.appendingPathComponent(page.id.uuidString, isDirectory: true)
                     let container = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
                     guard container.isSymbolicLink != true, container.isDirectory == true else { throw ArchiveError.corrupted }
@@ -199,13 +211,16 @@ enum ArchiveFiles {
                     for kind in PageImageStore.Kind.allCases where kind != .source || page.hasSource {
                         let file = source.appendingPathComponent(kind.rawValue + ".jpg")
                         guard let expected = page.digests[kind.rawValue] else { throw ArchiveError.corrupted }
-                        _ = try regularFile(file)
                         let copied = images.url(for: page.id, kind: kind)
-                        try fm.copyItem(at: file, to: copied)
+                        try CloudArchiveFiles.read(file, coordinated: coordinated) { readable in
+                            _ = try regularFile(readable)
+                            try fm.copyItem(at: readable, to: copied)
+                        }
                         guard try digest(copied) == expected else { throw ArchiveError.corrupted }
                     }
                 }
             }
+            try Task.checkCancellation()
             return Prepared(data: data, insertedFolders: created, skipped: skipped)
         } catch {
             rollback(created)
@@ -217,7 +232,7 @@ enum ArchiveFiles {
         for url in newlyCreated { try? FileManager.default.removeItem(at: url) }
     }
 
-    private static func regularFile(_ url: URL) throws -> URLResourceValues {
+    fileprivate static func regularFile(_ url: URL) throws -> URLResourceValues {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true, values.isRegularFile == true else { throw ArchiveError.corrupted }
         return values
@@ -227,7 +242,122 @@ enum ArchiveFiles {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()
-        while let chunk = try file.read(upToCount: 512 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
+        while let chunk = try file.read(upToCount: 512 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: chunk)
+        }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// File-provider access only. The caller keeps a security scope on the chosen directory and runs
+/// this work off the main actor. A successful publish confirms a local write, not cloud upload.
+enum CloudArchiveFiles {
+    static func destination(in parent: URL, deviceID: UUID) -> URL {
+        parent.appendingPathComponent("纸序自动备份-\(deviceID.uuidString)", isDirectory: true)
+    }
+
+    struct Staged: Sendable {
+        fileprivate let work: ArchiveFiles.Staged
+        fileprivate let scratch: URL
+        fileprivate let deviceID: UUID
+        let destination: URL
+
+        /// Only a complete, still-current snapshot enters the provider. Never remove the previous
+        /// folder first, even if the provider rejects replacement or runs out of free space.
+        func publish(ifUnchanged matches: Bool = true) throws -> URL {
+            guard matches else { throw ArchiveError.changed }
+            try Task.checkCancellation()
+            var error: NSError?
+            var result: Result<URL, Error> = .failure(ArchiveError.changed)
+            NSFileCoordinator().coordinate(writingItemAt: destination, options: .forReplacing, error: &error) { target in
+                result = Result {
+                    try Task.checkCancellation()
+                    let fm = FileManager.default
+                    if fm.fileExists(atPath: target.path) {
+                        try CloudArchiveFiles.checkOwnership(of: target, deviceID: deviceID)
+                        try Task.checkCancellation()
+                        _ = try fm.replaceItemAt(target, withItemAt: work.temporary,
+                                                 backupItemName: nil, options: .usingNewMetadataOnly)
+                    } else {
+                        try fm.moveItem(at: work.temporary, to: target)
+                    }
+                    return target
+                }
+            }
+            if let error { throw error }
+            return try result.get()
+        }
+
+        /// Scratch is a unique replacement directory, never a user-selected folder.
+        func discard() { try? FileManager.default.removeItem(at: scratch) }
+    }
+
+    static func stage(_ input: LibraryArchive, images: PageImageStore, in parent: URL,
+                      deviceID: UUID) throws -> Staged {
+        try Task.checkCancellation()
+        let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                  appropriateFor: parent, create: true)
+        do {
+            var archive = input
+            archive.automaticOwner = deviceID
+            let work = try ArchiveFiles.stage(archive, images: images, in: scratch)
+            return Staged(work: work, scratch: scratch, deviceID: deviceID,
+                          destination: destination(in: parent, deviceID: deviceID))
+        } catch {
+            try? FileManager.default.removeItem(at: scratch)
+            throw error
+        }
+    }
+
+    /// Checking the name alone is unsafe. An existing folder can contain a manual archive,
+    /// another device's snapshot or extra user files. Never replace those or follow symlinks.
+    private static func checkOwnership(of folder: URL, deviceID: UUID) throws {
+        let fm = FileManager.default
+        func requireDirectory(_ url: URL) throws {
+            let v = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard v.isDirectory == true, v.isSymbolicLink != true else { throw ArchiveError.unmanaged }
+        }
+        try requireDirectory(folder)
+        let manifest = folder.appendingPathComponent("manifest.json")
+        _ = try ArchiveFiles.regularFile(manifest)
+        let archive = try JSONDecoder().decode(LibraryArchive.self, from: Data(contentsOf: manifest))
+        guard archive.format == 1, archive.automaticOwner == deviceID else { throw ArchiveError.unmanaged }
+        let pages = archive.documents.flatMap(\.pages)
+        let names = Set(pages.map { $0.id.uuidString }).union(["manifest.json"])
+        guard names.count == pages.count + 1,
+              Set(try fm.contentsOfDirectory(atPath: folder.path)) == names else { throw ArchiveError.unmanaged }
+        for page in pages {
+            try Task.checkCancellation()
+            let directory = folder.appendingPathComponent(page.id.uuidString, isDirectory: true)
+            try requireDirectory(directory)
+            let expected = PageImageStore.Kind.allCases.filter { $0 != .source || page.hasSource }
+            let files = Set(expected.map { $0.rawValue + ".jpg" })
+            guard Set(try fm.contentsOfDirectory(atPath: directory.path)) == files else { throw ArchiveError.unmanaged }
+            for file in files { _ = try ArchiveFiles.regularFile(directory.appendingPathComponent(file)) }
+        }
+    }
+
+    /// Coordinate every required file, not just the top directory. A provider may have materialized
+    /// the directory listing while individual pages are still downloadable placeholders.
+    static func prepare(from folder: URL, images: PageImageStore, existing: Set<UUID>) throws -> ArchiveFiles.Prepared {
+        try read(folder, coordinated: true) { root in
+            try ArchiveFiles.prepare(from: root, images: images, existing: existing, coordinated: true)
+        }
+    }
+
+    fileprivate static func read<T>(_ url: URL, coordinated: Bool, _ body: (URL) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        guard coordinated else { return try body(url) }
+        var error: NSError?
+        var result: Result<T, Error> = .failure(ArchiveError.corrupted)
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { readable in
+            result = Result {
+                try Task.checkCancellation()
+                return try body(readable)
+            }
+        }
+        if let error { throw error }
+        return try result.get()
     }
 }

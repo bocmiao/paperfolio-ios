@@ -80,6 +80,109 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(standard.isSelected, "The share path must persist the edited page.")
     }
 
+    @MainActor func testEnhanceAndSharpenSavesRefinementsAndAppliesOnlyToSelectedPages() {
+        let app = launch(samples: true)
+        func waitFor(_ element: XCUIElement, _ format: String, timeout: TimeInterval = 30,
+                     file: StaticString = #filePath, line: UInt = #line) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: timeout), .completed,
+                           "Expected \(format) on \(element)", file: file, line: line)
+        }
+        let resume = app.descendants(matching: .any).matching(identifier: "library.recentCard").firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 90))
+        resume.tap()
+        let cancel = app.buttons["adjustment.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        cancel.tap()
+        let filters = app.buttons["editor.filterButton"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 10))
+        filters.tap()
+        let sharpen = app.buttons["editor.filter.enhanceAndSharpen"]
+        XCTAssertTrue(sharpen.waitForExistence(timeout: 10))
+        XCTAssertTrue(sharpen.isHittable, "The detail preset should be visible without scrolling.")
+        XCTAssertEqual(sharpen.label, "增强并锐化")
+        XCTAssertTrue(app.buttons["editor.filter.original"].isSelected)
+        sharpen.tap()
+        waitFor(sharpen, "exists == true AND enabled == true AND selected == true")
+        let choose = app.buttons["editor.applyFilterToSelectionButton"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["editor.applyFilterToAllButton"].exists)
+        capture(app, name: "23-增强并锐化滤镜")
+
+        // A second tap opens the same recipe for manual refinement.
+        sharpen.tap()
+        let detail = app.buttons["adjustment.enhanceAndSharpen"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        XCTAssertTrue(detail.isSelected)
+        let auto = app.buttons["adjustment.enhance"]
+        auto.tap()
+        XCTAssertTrue(auto.isSelected)
+        XCTAssertFalse(detail.isSelected)
+        let pencil = app.buttons["adjustment.lightText"]
+        pencil.tap()
+        XCTAssertTrue(pencil.isSelected)
+        XCTAssertFalse(auto.isSelected)
+        detail.tap()
+        XCTAssertTrue(detail.isSelected)
+        XCTAssertFalse(pencil.isSelected)
+        XCTAssertFalse(auto.isSelected)
+        let light = app.buttons["adjustment.contrast.light"]
+        reveal(light, in: app)
+        light.tap()
+        let complete = app.buttons["adjustment.complete"]
+        waitFor(complete, "exists == true AND enabled == true")
+        capture(app, name: "24-增强并锐化细调")
+        complete.tap()
+        waitFor(sharpen, "exists == true AND enabled == true AND selected == true")
+        sharpen.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        XCTAssertTrue(detail.isSelected)
+        XCTAssertTrue(light.isSelected, "The manual adjustment should survive reopening.")
+        cancel.tap()
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        choose.tap()
+        let second = app.buttons["editor.filterSelection.page.2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        let apply = app.buttons["editor.filterSelection.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["editor.filterSelection.page.1"].isEnabled)
+        XCTAssertFalse(apply.isEnabled)
+        let toggleAll = app.buttons["editor.filterSelection.toggleAll"]
+        toggleAll.tap()
+        XCTAssertTrue(apply.isEnabled)
+        XCTAssertTrue(second.isSelected)
+        toggleAll.tap()
+        XCTAssertFalse(apply.isEnabled)
+        second.tap()
+        XCTAssertTrue(second.isSelected)
+        XCTAssertTrue(apply.isEnabled)
+        capture(app, name: "25-选择滤镜应用页")
+        apply.tap()
+        waitFor(apply, "exists == false")
+        waitFor(sharpen, "exists == true AND enabled == true AND selected == true")
+        let next = app.buttons["editor.nextPageButton"]
+        next.tap()
+        waitFor(sharpen, "exists == true AND enabled == true AND selected == true")
+        XCTAssertTrue(app.buttons["editor.previousPageButton"].isEnabled)
+        sharpen.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        XCTAssertTrue(detail.isSelected)
+        XCTAssertTrue(app.buttons["adjustment.contrast.off"].isSelected,
+                      "Copying a filter must not copy the source page's manual contrast.")
+        cancel.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+        let original = app.buttons["editor.filter.original"]
+        waitFor(original, "exists == true AND selected == true")
+        XCTAssertFalse(sharpen.isSelected, "Unselected pages must retain their own filter.")
+        let faint = app.buttons["editor.filter.lightText"]
+        if !faint.isHittable { app.scrollViews["editor.filterStrip"].swipeLeft() }
+        XCTAssertEqual(faint.label, "浅字增强")
+        faint.tap()
+        waitFor(faint, "exists == true AND enabled == true AND selected == true")
+        capture(app, name: "26-浅字增强滤镜")
+    }
+
     @MainActor func testDocumentExportsImagesOrImagePDFWithoutOptingIntoText() {
         let app = launch(samples: true)
         firstSampleCard(in: app).tap()
@@ -173,6 +276,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let backup = app.buttons["library.empty.backup"]
         reveal(backup, in: app)
         backup.tap()
+        XCTAssertTrue(app.buttons["archive.connectCloud"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["创建完整备份"].waitForExistence(timeout: 8))
         capture(app, name: "02-备份恢复")
     }

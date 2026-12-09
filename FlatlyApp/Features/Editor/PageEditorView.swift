@@ -23,8 +23,8 @@ import FlatlyCore
 /// start) while one started before Back is still finishing on the shown page
 /// (`DocumentAssembler.isRendering(pageID:)`).
 ///
-/// Apply to All (filter bar) re-renders every other page with the shown page's filter, one page at
-/// a time behind a cancellable overlay.
+/// The filter bar can re-render selected pages or every other page. It processes
+/// one page at a time behind a cancellable overlay.
 struct PageEditorView: View {
     let document: ScanDocument
     /// Presents the edge adjustment for the initial page as soon as the editor appears.
@@ -57,8 +57,9 @@ struct PageEditorView: View {
     /// while its generation is current, so a cancelled load that returns late can't clear a newer
     /// load's (or a render's) overlay.
     @State private var loadGeneration = 0
-    /// "Apply to All" re-rendering the document's pages.
+    /// Re-rendering selected pages or the entire document.
     @State private var bulkTask: Task<Void, Never>?
+    @State private var filterSelection: RecipeTarget?
     @State private var cropSession: CropSession?
     @State private var cornerSession: CornerSession?
     @State private var signatureTarget: RecipeTarget?
@@ -146,7 +147,9 @@ struct PageEditorView: View {
                     recipe: current.recipe,
                     quad: current.detectedQuad,
                     onSelect: { setFilter($0) },
-                    onApplyToAll: canApplyToAll ? { applyCurrentFilterToAllPages() } : nil
+                    onApplyToAll: canApplyToAll ? { applyCurrentFilter() } : nil,
+                    onApplyToSelection: canApplyToAll ? { filterSelection = recipeTarget(for: current) } : nil,
+                    onAdjustCurrent: { adjustmentTarget = recipeTarget(for: current) }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -254,6 +257,13 @@ struct PageEditorView: View {
             .fullScreenCover(item: $adjustmentTarget) { target in
                 PageAdjustmentSheet(document: document, pageID: target.id, recipe: target.recipe,
                                     imageVersion: target.imageVersion)
+            }
+            .sheet(item: $filterSelection) { target in
+                FilterPageSelectionSheet(document: document, sourceID: target.id, filter: target.recipe.filter) { selected in
+                    filterSelection = nil
+                    guard currentPage?.id == target.id, currentPage?.recipe.filter == target.recipe.filter else { return }
+                    applyCurrentFilter(to: selected)
+                }
             }
     }
 
@@ -453,13 +463,18 @@ struct PageEditorView: View {
         apply(r, to: page.id, label: "Applying filter…")
     }
 
-    /// Re-renders every page with the shown page's filter, one page at a time (each render plus
-    /// recipe write is atomic and cancellation, by Cancel or leaving the editor, is checked only
-    /// between pages).
-    private func applyCurrentFilterToAllPages() {
-        guard busyLabel == nil, let current = currentPage, !services.assembler.isRendering(pageID: current.id) else { return }
+    /// Snapshot page IDs in reading order. Re-read each destination's own recipe
+    /// just before changing its filter, so none of the source page's other edits transfer.
+    private func applyCurrentFilter(to selected: Set<UUID>? = nil) {
+        guard busyLabel == nil, document.deletedAt == nil, let current = currentPage,
+              !services.assembler.isRendering(pageID: current.id) else { return }
         let filter = current.recipe.filter
-        let ids = document.orderedPages.map(\.id)
+        let ids = document.orderedPages.compactMap { page -> UUID? in
+            guard page.id != current.id, selected?.contains(page.id) ?? true,
+                  page.recipe.filter != filter else { return nil }
+            return page.id
+        }
+        guard !ids.isEmpty else { return }
         let assembler = services.assembler
         let total = ids.count
         let first: LocalizedStringKey = "Applying filter… \(1) of \(total)"
@@ -467,10 +482,16 @@ struct PageEditorView: View {
         bulkTask = Task {
             var failure: Error?
             for (offset, id) in ids.enumerated() {
-                if Task.isCancelled { break }
+                // An editor closed with Back may still be finishing a crop or a
+                // signature on another page. Read its recipe only after that write.
+                while assembler.isRendering(pageID: id) && !Task.isCancelled && document.deletedAt == nil {
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+                if Task.isCancelled || document.deletedAt != nil { break }
                 let label: LocalizedStringKey = "Applying filter… \(offset + 1) of \(total)"
                 busyLabel = label
-                guard let page = store.page(id: id), page.recipe.filter != filter else { continue }
+                guard let page = store.page(id: id), page.document?.id == document.id,
+                      page.recipe.filter != filter else { continue }
                 var recipe = page.recipe
                 recipe.filter = filter
                 do {
@@ -483,7 +504,7 @@ struct PageEditorView: View {
             }
             if let failure {
                 errorMessage = failure.localizedDescription
-            } else if !Task.isCancelled {
+            } else if !Task.isCancelled && document.deletedAt == nil {
                 Haptics.success()
             }
             bulkTask = nil
@@ -692,5 +713,121 @@ struct PageEditorView: View {
             try? await Task.sleep(for: delay)
             if let doomed = store.page(id: doomedID) { store.deletePage(doomed) }
         }
+    }
+}
+
+private struct FilterPageSelectionSheet: View {
+    let document: ScanDocument
+    let sourceID: UUID
+    let filter: ScanFilter
+    let onApply: (Set<UUID>) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<UUID> = []
+    @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 135
+
+    var body: some View {
+        let pages = document.orderedPages
+        let sourceActive = document.deletedAt == nil && pages.contains { $0.id == sourceID && $0.recipe.filter == filter }
+        let eligible = Set(pages.filter { $0.id != sourceID && $0.recipe.filter != filter }.map(\.id))
+        let chosen = selected.intersection(eligible)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header(eligible: eligible, allSelected: chosen == eligible)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
+                        ForEach(Array(pages.enumerated()), id: \.element.id) { offset, page in
+                            card(page, number: offset + 1, available: eligible.contains(page.id))
+                        }
+                    }
+                }
+                .padding()
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("选择应用页面")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .accessibilityIdentifier("editor.filterSelection.cancel")
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button { onApply(chosen) } label: {
+                    Text("应用到 \(chosen.count) 页")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .onAccentForeground()
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .disabled(chosen.isEmpty || !sourceActive)
+                .accessibilityIdentifier("editor.filterSelection.apply")
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
+    }
+
+    private func header(eligible: Set<UUID>, allSelected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(filter.displayName)
+                    .font(.headline)
+                Spacer(minLength: 0)
+                Button {
+                    selected = allSelected ? [] : eligible
+                } label: {
+                    Text(allSelected ? "清空选择" : "全选可用页")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .disabled(eligible.isEmpty)
+                .accessibilityIdentifier("editor.filterSelection.toggleAll")
+            }
+            Text("只替换滤镜，保留各页的裁剪、书页展平和手动调整。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func card(_ page: ScanPage, number: Int, available: Bool) -> some View {
+        let checked = available && selected.contains(page.id)
+        return Button {
+            if checked { selected.remove(page.id) } else { selected.insert(page.id) }
+        } label: {
+            PageCardView(page: page, number: number)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(checked ? Color.accentColor : Color(uiColor: .separator),
+                                      lineWidth: checked ? 3 : 0.5)
+                }
+                .overlay(alignment: .topLeading) {
+                    Group {
+                        if available {
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                .font(.title2.weight(.medium))
+                                .foregroundStyle(checked ? Color.accentColor : .secondary)
+                                .background(.regularMaterial, in: Circle())
+                        } else {
+                            Text("已使用")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                    }
+                    .padding(8)
+                    .accessibilityHidden(true)
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(!available)
+        .accessibilityLabel(Text("Page \(number)"))
+        .accessibilityValue(available ? Text(page.recipe.filter.displayName) : Text("已使用"))
+        .accessibilityAddTraits(checked ? .isSelected : [])
+        .accessibilityIdentifier("editor.filterSelection.page.\(number)")
     }
 }

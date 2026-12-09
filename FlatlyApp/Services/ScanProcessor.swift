@@ -281,11 +281,30 @@ actor ScanProcessor {
         return try codec.decode(contentsOf: imageStore.url(for: pageID, kind: kind), maxDimension: maxDimension)
     }
 
-    /// Previews a filter on a downsampled copy of the page (for the filter picker).
+    /// Render a choice on the small, shared geometry preview. No additional
+    /// decoding or book-line detection is needed for the other thumbnails.
+    #if hasAttribute(concurrent)
+    @concurrent
+    #endif
+    nonisolated func filterThumbnail(_ geometry: CGImage, recipe: PageRenderRecipe) async throws -> CGImage {
+        try Task.checkCancellation()
+        return try renderer.render(geometry, recipe: recipe)
+    }
+
+    /// Preview the draft at screen size. Fine-stroke filters need the same
+    /// input pixels as save, before any reduction for display.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
     nonisolated func preview(pageID: UUID, recipe: PageRenderRecipe, maxDimension: Int = 1200) async throws -> CGImage {
+        if recipe.filter == .enhanceAndSharpen || recipe.filter == .lightText {
+            try Task.checkCancellation()
+            let source = try codec.decode(try imageStore.read(for: pageID, kind: .original))
+            try Task.checkCancellation()
+            let rendered = try renderer.render(source, recipe: recipe)
+            try Task.checkCancellation()
+            return try transforms.resized(rendered, maxDimension: maxDimension)
+        }
         if recipe.flattenBook {
             // Detect on the same cropped page as save. A thumbnail of the full
             // camera image can otherwise hide the very lines being corrected.

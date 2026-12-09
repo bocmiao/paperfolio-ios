@@ -32,7 +32,6 @@ struct LibraryView: View {
     private func clearFilters() { unfiledOnly = false; favoriteOnly = false; tagFilter = ""; recentDays = 0 }
     @State private var showArchive = false
     @State private var showPDFDesk = false
-    @State private var showQRCodeMaker = false
     @State private var query = ""
     /// The search field is active (focused or showing a query). Observed, never set from code.
     @State private var isSearchPresented = false
@@ -99,7 +98,6 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $showArchive) { NavigationStack { LibraryArchiveView() } }
-            .sheet(isPresented: $showQRCodeMaker) { NavigationStack { QRCodeMakerWorkspace() } }
             .sheet(isPresented: $showPDFDesk) { NavigationStack { PDFDeskView() } }
             .quickPDFShare(documentID: $sharePDFDocumentID)
             .quickPDFShare(documentIDs: $shareDocumentIDs)
@@ -575,7 +573,6 @@ struct LibraryView: View {
                         } label: { Label("Folders", systemImage: "folder") }
                         .accessibilityIdentifier("library.tools.folders")
                     }
-                    Button { showQRCodeMaker = true } label: { Label("制作二维码", systemImage: "qrcode") }
                     Button { showPDFDesk = true } label: { Label("Assemble Original PDFs", systemImage: "doc.on.doc") }
                     Button { showArchive = true } label: { Label("Backup and Restore", systemImage: "externaldrive") }
                 } label: {
@@ -750,7 +747,7 @@ struct LibraryView: View {
     /// the app is unlocked: the action stays queued behind the lock screen and runs right after a
     /// successful unlock, so the camera never opens behind the lock.
     private var freeOfPresentations: Bool {
-        captureFlow == nil && sheet == nil && textPrompt == nil && !showArchive && !showPDFDesk && !showQRCodeMaker
+        captureFlow == nil && sheet == nil && textPrompt == nil && !showArchive && !showPDFDesk
             && documentPendingDeletion == nil && folderPendingDeletion == nil && !isConfirmingMerge && !isConfirmingBulkDelete
             && sharePDFDocumentID == nil && shareDocumentIDs.isEmpty && pendingDocumentID == nil
     }

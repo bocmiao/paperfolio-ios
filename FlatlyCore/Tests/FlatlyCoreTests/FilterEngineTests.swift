@@ -1,9 +1,76 @@
+import Foundation
 import Testing
 import CoreGraphics
 @testable import FlatlyCore
 
 struct FilterEngineTests {
     let engine = FilterEngine()
+
+    @Test func faintGraphiteAndSaturatedInkAreKeptWithoutMarkingPaper() throws {
+        let w = 101, h = 29
+        var src = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 46...47 {
+                for channel in 0..<3 { src[(y * w + x) * 4 + channel] = 231 }
+            }
+            let stamp = (y * w + 75) * 4
+            src[stamp] = 194
+            src[stamp + 1] = 30
+            src[stamp + 2] = 54
+        }
+        func rendered(_ pencil: Bool, strength: Int) throws -> [UInt8] {
+            var buffer = src
+            try buffer.withUnsafeMutableBufferPointer {
+                try DocumentDetailRaster.apply($0, width: w, height: h, pencil: pencil, extra: strength)
+            }
+            return buffer
+        }
+        let printed = try rendered(false, strength: 0)
+        let extra = try rendered(false, strength: 3)
+        let graphite = try rendered(true, strength: 0)
+        #expect(graphite[184] < printed[184] && printed[184] < src[184])
+        #expect(extra[184] < printed[184])
+        for data in [printed, extra, graphite] {
+            #expect(data[0] == 255 && data[184] == data[((h - 1) * w + 46) * 4])
+            #expect(Int(data[300]) - Int(data[301]) == 164 && Int(data[302]) - Int(data[301]) == 24)
+        }
+    }
+
+    @Test func detailPresetsRoundTripWithoutChangingDefaultScans() throws {
+        #expect(ScanFilter.allCases.count == 6)
+        #expect(PageRenderRecipe.default.filter == .original)
+        for filter in ScanFilter.allCases {
+            let recipe = PageRenderRecipe(filter: filter, rotation: .threeQuarters, flattenBook: true)
+            let data = try JSONEncoder().encode(recipe)
+            let restored = try JSONDecoder().decode(PageRenderRecipe.self, from: data)
+            #expect(restored == recipe)
+        }
+    }
+
+    @Test(arguments: [ScanFilter.enhanceAndSharpen, .lightText])
+    func detailFiltersKeepColourOrientationAndTheOriginalIntact(_ filter: ScanFilter) throws {
+        let original = Synthetic.image(width: 529, height: 407, background: Synthetic.gray(0.94)) { ctx in
+            ctx.setFillColor(CGColor(srgbRed: 0.80, green: 0.13, blue: 0.21, alpha: 1))
+            ctx.fill(CGRect(x: 41, y: 29, width: 56, height: 12))
+            ctx.setFillColor(Synthetic.gray(0.70))
+            ctx.fill(CGRect(x: 160, y: 116, width: 168, height: 2))
+        }
+        let bytes = Bitmap(original).bytes
+        let recipe = PageRenderRecipe(filter: filter)
+        let rendered = try PageRenderer().render(original, recipe: recipe)
+        let direct = try engine.apply(filter, to: original)
+        let sample = Bitmap(rendered)
+        #expect(rendered.width == 529 && rendered.height == 407)
+        #expect(sample.bytes == Bitmap(direct).bytes)
+        #expect(sample[60, 373].r > sample[60, 373].g)
+        #expect(sample[60, 34].luminance > 220)
+        #expect(sample[204, 290].luminance < sample[204, 315].luminance - 25)
+        #expect(Bitmap(original).bytes == bytes)
+        let codec = ImageCodec()
+        let stored = try codec.processedData(rendered, recipe: recipe)
+        let read = try codec.decode(stored)
+        #expect(read.colorSpace?.model == .rgb && read.width == rendered.width)
+    }
 
     /// A white "page" with black text, darkened by a left→right shadow down to 45 % brightness.
     /// Returns the image and the text regions (top-left origin, padded).
@@ -41,7 +108,7 @@ struct FilterEngineTests {
         #expect(Bitmap(out).bytes == Bitmap(page).bytes)
     }
 
-    @Test(arguments: [ScanFilter.color, .grayscale, .blackAndWhite])
+    @Test(arguments: [ScanFilter.color, .enhanceAndSharpen, .lightText, .grayscale, .blackAndWhite])
     func hardPhoneShadowKeepsThinInkVisibleAcrossBothSides(filter: ScanFilter) throws {
         // The edge is much steeper than a lighting gradient. A broad blur alone
         // leaves a dark band on the dim side or clips the ends of the lines.
@@ -64,7 +131,7 @@ struct FilterEngineTests {
         }
     }
 
-    @Test(arguments: [ScanFilter.color, .grayscale, .blackAndWhite])
+    @Test(arguments: [ScanFilter.color, .enhanceAndSharpen, .lightText, .grayscale, .blackAndWhite])
     func reversePrintStaysWhiteOnDarkPaperBand(filter: ScanFilter) throws {
         let image = Synthetic.image(width: 1200, height: 1000, background: Synthetic.gray(0.78)) { ctx in
             ctx.setFillColor(Synthetic.gray(0.25))

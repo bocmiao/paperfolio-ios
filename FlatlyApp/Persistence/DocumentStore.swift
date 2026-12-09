@@ -21,6 +21,8 @@ import FlatlyCore
 @MainActor
 @Observable
 final class DocumentStore {
+    /// Only persisted changes are eligible for a new portable snapshot.
+    @ObservationIgnored var onLibraryCommit: (() -> Void)?
     /// Documents in the library (not in Recently Deleted), most recently modified first.
     private(set) var documents: [ScanDocument] = []
     /// Documents in Recently Deleted (`deletedAt` set), most recently deleted first.
@@ -455,6 +457,7 @@ final class DocumentStore {
         }
         if refetch { refresh() } else { documents.sort { $0.modifiedAt > $1.modifiedAt } }
         if saved && !pendingMergeSources.isEmpty { deleteEmptiedMergeSources() }
+        if saved { onLibraryCommit?() }
         return saved
     }
 

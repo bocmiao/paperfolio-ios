@@ -28,11 +28,16 @@ public struct PageImageStore: Sendable {
         guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw FlatlyCoreError.io("Application Support directory unavailable")
         }
-        let root = support
+        var root = support
             .appendingPathComponent("Flatly", isDirectory: true)
             .appendingPathComponent("Pages", isDirectory: true)
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            // Keep irreplaceable scans eligible for the user's device backup.
+            // Failure of this hint must never prevent opening the local library.
+            var inclusion = URLResourceValues()
+            inclusion.isExcludedFromBackup = false
+            try? root.setResourceValues(inclusion)
         } catch {
             throw FlatlyCoreError.io("Cannot create \(root.path): \(error.localizedDescription)")
         }

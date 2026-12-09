@@ -3,6 +3,94 @@ import FlatlyCore
 @testable import Paperfolio
 
 final class ArchiveIntegrationTests: XCTestCase {
+    func testCloudFingerprintIsStableAndChangesWithEdits() throws {
+        let plain = LibraryArchive(folders: [], documents: [], deliverySettings: ["a": Data([1]), "b": Data([2])])
+        var reordered = LibraryArchive(folders: [], documents: [], deliverySettings: ["b": Data([2]), "a": Data([1])])
+        let original = try CloudBackupCoordinator.fingerprint(plain)
+        XCTAssertEqual(original, try CloudBackupCoordinator.fingerprint(reordered))
+        reordered.folders = [.init(id: UUID(), name: "新目录")]
+        XCTAssertNotEqual(original, try CloudBackupCoordinator.fingerprint(reordered))
+    }
+
+    func testAutomaticArchiveOnlyReplacesItsOwnSnapshotAndRestoresImages() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let parent = root.appendingPathComponent("files", isDirectory: true)
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let images = PageImageStore(rootDirectory: root.appendingPathComponent("source"))
+        let target = PageImageStore(rootDirectory: root.appendingPathComponent("target"))
+        let device = UUID(), other = UUID(), page = UUID(), doc = UUID()
+        let item = LibraryArchive.PageEntry(id: page, created: .now, recipe: Data(), text: nil,
+                                             quad: nil, width: 48, height: 32, hasSource: true)
+        let record = LibraryArchive.DocumentEntry(id: doc, title: "样本", created: .now,
+                                                  modified: .now, folder: nil, pages: [item])
+        var snapshot = LibraryArchive(folders: [], documents: [record], deliverySettings: [:])
+        for kind in PageImageStore.Kind.allCases {
+            try images.write(Data(kind.rawValue.utf8), for: page, kind: kind)
+        }
+        func publish(_ id: UUID, current: Bool = true) throws -> URL {
+            let stage = try CloudArchiveFiles.stage(snapshot, images: images, in: parent, deviceID: id)
+            defer { stage.discard() }
+            return try stage.publish(ifUnchanged: current)
+        }
+        let manual = try ArchiveFiles.save(snapshot, images: images, in: parent)
+        let second = try publish(other)
+        let first = try publish(device)
+        let manifest = first.appendingPathComponent("manifest.json")
+        let before = try Data(contentsOf: manifest)
+        let untouched = try Data(contentsOf: second.appendingPathComponent("manifest.json"))
+        snapshot.documents[0].title = "更新后"
+        XCTAssertThrowsError(try publish(device, current: false))
+        XCTAssertEqual(try Data(contentsOf: manifest), before)
+        let fresh = Data("updated".utf8)
+        try images.write(fresh, for: page, kind: .processed)
+        let updated = try publish(device)
+        XCTAssertEqual(first.lastPathComponent, updated.lastPathComponent)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: parent.path).count, 3)
+        XCTAssertEqual(try Data(contentsOf: second.appendingPathComponent("manifest.json")), untouched)
+        XCTAssertTrue(fm.fileExists(atPath: manual.appendingPathComponent("manifest.json").path))
+        let restore = try CloudArchiveFiles.prepare(from: updated, images: target, existing: [])
+        XCTAssertEqual(restore.data.documents.first?.title, "更新后")
+        XCTAssertEqual(try target.read(for: page, kind: .processed), fresh)
+        let repeated = try CloudArchiveFiles.prepare(from: updated, images: target, existing: [doc])
+        XCTAssertEqual(repeated.skipped, 1)
+        XCTAssertTrue(repeated.insertedFolders.isEmpty)
+        let personal = updated.appendingPathComponent(page.uuidString).appendingPathComponent("私人笔记.txt")
+        try fresh.write(to: personal)
+        XCTAssertThrowsError(try publish(device))
+        XCTAssertEqual(try Data(contentsOf: personal), fresh)
+        try fm.removeItem(at: images.url(for: page, kind: .source))
+        XCTAssertThrowsError(try publish(device))
+        XCTAssertEqual(try Data(contentsOf: personal), fresh)
+    }
+
+    @MainActor func testAutomaticArchiveRefusesManualFolderAtReservedNameAndCancelledPublication() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let device = UUID(), images = PageImageStore(rootDirectory: root)
+        let snapshot = LibraryArchive(folders: [], documents: [], deliverySettings: [:])
+        let stage = try CloudArchiveFiles.stage(snapshot, images: images, in: root, deviceID: device)
+        defer { stage.discard() }
+        let cancelled = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try stage.publish()
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("Cancelled archive was published")
+        } catch is CancellationError {}
+        XCTAssertFalse(fm.fileExists(atPath: stage.destination.path))
+        let manual = try ArchiveFiles.save(snapshot, images: images, in: root)
+        try fm.moveItem(at: manual, to: stage.destination)
+        let manifest = stage.destination.appendingPathComponent("manifest.json")
+        let bytes = try Data(contentsOf: manifest)
+        XCTAssertThrowsError(try stage.publish())
+        XCTAssertEqual(try Data(contentsOf: manifest), bytes)
+    }
+
     func testOfficePackagesUseDeflateWhenRequestedOnIOS() throws {
         let line = OCRLine(text: String(repeating: "校对样张 ", count: 40), boundingBox: CGRect(x: 0, y: 0, width: 1, height: 0.1), confidence: 1)
         let pages = [OfficePage(result: OCRResult(lines: [line]), imageAspectRatio: 0.7)]
