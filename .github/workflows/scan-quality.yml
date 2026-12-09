@@ -42,13 +42,13 @@ jobs:
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
           xcodebuild -version
-          flags=()
+          flags=(-c release --package-path scripts/scan-benchmark)
           if [[ "$REFERENCE_BUILD" == true ]]; then
             cp -R scripts/scan-benchmark reference/scripts/
             cd reference
-            flags=(-Xswiftc -DREFERENCE_BUILD)
+            flags+=(-Xswiftc -DREFERENCE_BUILD)
           fi
-          swift run -c release --package-path scripts/scan-benchmark "${flags[@]}" ScanBenchmark "$RUNNER_TEMP/photos" "$RUNNER_TEMP/results"
+          swift run "${flags[@]}" ScanBenchmark "$RUNNER_TEMP/photos" "$RUNNER_TEMP/results"
       - name: Seal the comparison files
         env:
           RECIPIENT_CERT: ${{ vars.PAPERFOLIO_ARTIFACT_CERT }}
