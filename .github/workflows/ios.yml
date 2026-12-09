@@ -27,10 +27,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: paperfolio-ios-release
-  cancel-in-progress: false
-
 jobs:
   verify:
     uses: ./.github/workflows/verify-ios.yml
@@ -40,6 +36,9 @@ jobs:
   package:
     needs: verify
     if: inputs.mode != 'verify'
+    concurrency:
+      group: paperfolio-ios-release
+      cancel-in-progress: false
     runs-on: macos-26-intel
     timeout-minutes: 110
     env:

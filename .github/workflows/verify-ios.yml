@@ -27,7 +27,98 @@ jobs:
       FLATLY_SKIP_PENCILKIT: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/verify-ios
+      - name: Prepare Xcode project
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          fi
+          xcodebuild -version | tee evidence/xcode.txt
+          version=$(awk '/^Xcode / {print $2}' evidence/xcode.txt)
+          [[ ${version%%.*} -ge 26 ]] || { echo "::error::Xcode 26 or later is required"; exit 1; }
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          bash scripts/generate-project.sh
+          xcodebuild -list -project Paperfolio.xcodeproj
+          ditto -c -k --keepParent Paperfolio.xcodeproj evidence/Paperfolio-xcodeproj.zip
+
+      - name: Compile release and package unsigned device app
+        id: device
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > evidence/device-build.log 2>&1 || { grep -n 'error:' evidence/device-build.log | head -50; exit 1; }
+          mkdir -p "$RUNNER_TEMP/device-archive/Payload"
+          ditto "$RUNNER_TEMP/device/Build/Products/Release-iphoneos/Paperfolio.app" "$RUNNER_TEMP/device-archive/Payload/Paperfolio.app"
+          (cd "$RUNNER_TEMP/device-archive" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/evidence/Paperfolio-unsigned.ipa" Payload)
+          shasum -a 256 evidence/Paperfolio-unsigned.ipa | tee evidence/device-sha256.txt
+
+      - name: Test document engine on Apple frameworks
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --package-path FlatlyCore --no-parallel > evidence/core-tests.log 2>&1 || { tail -100 evidence/core-tests.log; exit 1; }
+          tail -15 evidence/core-tests.log
+
+      - name: Compile iPhone simulator test targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > evidence/devices.json
+          DEVICE=$(python3 - <<'PY'
+          import json
+          data=json.load(open('evidence/devices.json'))['devices']
+          runtimes=sorted((k for k in data if 'SimRuntime.iOS-' in k),key=lambda k:tuple(int(v) for v in k.split('iOS-',1)[1].split('-') if v.isdigit()),reverse=True)
+          for runtime in runtimes:
+              phones=[d for d in data[runtime] if 'iPhone' in d['name'] and d['isAvailable']]
+              if phones:
+                  print(phones[0]['udid'])
+                  break
+          PY
+          )
+          test -n "$DEVICE"
+          echo "$DEVICE" > evidence/simulator.txt
+          xcrun simctl boot "$DEVICE" || xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcodebuild -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/sim" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            build-for-testing > evidence/simulator-build.log 2>&1 || { grep -En 'error:|failed' evidence/simulator-build.log | tail -80; exit 1; }
+
+      - name: Run iPhone simulator tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=$(cat evidence/simulator.txt)
+          xcodebuild -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/sim" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            -resultBundlePath "$RUNNER_TEMP/Paperfolio.xcresult" \
+            -only-testing:FlatlyCoreTests -only-testing:PaperfolioTests -only-testing:FlatlyUITests/FlatlyUITests \
+            -only-testing:FlatlyUITests/PaperfolioWorkflowTests test-without-building > evidence/simulator-tests.log 2>&1 || { grep -En 'error:|failed|XCTAssert' evidence/simulator-tests.log | tail -80; exit 1; }
+
+
+      - name: Collect simulator evidence
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p evidence/screens
+          if [ -d "$RUNNER_TEMP/Paperfolio.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Paperfolio.xcresult" > evidence/simulator-summary.json || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Paperfolio.xcresult" --output-path evidence/screens || true
+          fi
+          if [ -d "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" ]; then
+            ditto -c -k --keepParent "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" evidence/Paperfolio-simulator.zip
+          fi
+
+      - name: Select public test evidence
+        if: always() && github.event.repository.private != true
+        shell: bash
+        run: python3 scripts/ci/public-evidence.py evidence "$RUNNER_TEMP/paperfolio-public-evidence"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

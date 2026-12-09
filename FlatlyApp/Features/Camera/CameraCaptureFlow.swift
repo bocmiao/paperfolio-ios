@@ -202,13 +202,7 @@ struct CaptureBatchReview: View {
         NavigationStack {
             Group {
                 if let number = draft.savingPage {
-                    let status = draft.stopAfterCurrentPage
-                        ? Text("正在完成第 \(number) 页，之后停止")
-                        : Text("正在保存第 \(number) 页，共 \(pages.count) 页")
-                    CaptureProgressView(title: status,
-                                        fraction: Double(number - 1) / Double(max(1, pages.count)),
-                                        onStop: returnToCamera == nil && number < pages.count && !draft.stopAfterCurrentPage
-                                            ? draft.requestStopAfterCurrentPage : nil)
+                    savingProgress(pageNumber: number)
                 } else if pages.shots.indices.contains(index) {
                     GeometryReader { geometry in
                         if geometry.size.width > geometry.size.height && geometry.size.height < 480 {
@@ -267,6 +261,19 @@ struct CaptureBatchReview: View {
         .alert("无法保存扫描页", isPresented: Binding(get: { draft.error != nil }, set: { if !$0 { draft.error = nil } })) {
             Button("好") { draft.error = nil }
         } message: { Text(draft.error ?? "") }
+    }
+
+    private func savingProgress(pageNumber: Int) -> CaptureProgressView {
+        let count = pages.count
+        let fraction = Double(pageNumber - 1) / Double(max(1, count))
+        if draft.stopAfterCurrentPage {
+            return CaptureProgressView(title: Text("正在完成第 \(pageNumber) 页，之后停止"), fraction: fraction)
+        }
+        let title = Text("正在保存第 \(pageNumber) 页，共 \(count) 页")
+        if returnToCamera == nil && pageNumber < count {
+            return CaptureProgressView(title: title, fraction: fraction, onStop: { draft.requestStopAfterCurrentPage() })
+        }
+        return CaptureProgressView(title: title, fraction: fraction)
     }
 
     private var pageCanvas: some View {
