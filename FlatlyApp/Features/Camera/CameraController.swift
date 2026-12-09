@@ -43,6 +43,7 @@ final class CameraController {
     @ObservationIgnored var onPhoto: ((Data) -> Void)?
     /// Receives capture errors.
     @ObservationIgnored var onError: ((Error) -> Void)?
+    @ObservationIgnored private var finishOnDelivery: (() -> Void)?
 
     /// Created on first use (`session`, `start`, `stop`, `takePhoto`, …), never in `init`.
     /// `CameraCaptureFlow` holds this controller in `@State`, whose default value SwiftUI evaluates
@@ -139,6 +140,7 @@ final class CameraController {
     /// Stops the session; `start()` resumes it. Any `start()` still in progress is abandoned.
     func stop() {
         sessionGeneration += 1
+        finishOnDelivery = nil
         #if DEBUG
         if let demo { demo.stop() } else { pipeline.stop() }
         #else
@@ -235,6 +237,26 @@ final class CameraController {
 
     // MARK: Capture
 
+    /// A shutter press can race a tap on Done. Deliver that last photo to the queue before review.
+    func finishAfterCurrentPhoto(_ finish: @escaping () -> Void) {
+        if capturesInFlight == 0 { finish() } else { finishOnDelivery = finish }
+    }
+
+    private func completePhoto(_ result: Result<Data, Error>) {
+        let finish = finishOnDelivery
+        finishOnDelivery = nil
+        capturesInFlight -= 1
+        switch result {
+        case .success(let data):
+            onPhoto?(data)
+            finish?()
+        case .failure(let error):
+            capturedQuad = nil
+            isAwaitingNextPage = false
+            onError?(error)
+        }
+    }
+
     /// Takes a photo now (shutter button, or auto-capture). Works while running and not interrupted.
     func takePhoto() {
         guard isCaptureAvailable, !isAutoCapturePaused else { return }
@@ -256,14 +278,11 @@ final class CameraController {
         let angle = orientation.rotationAngle
         capturesInFlight += 1
         Task {
-            defer { capturesInFlight -= 1 }
             do {
                 let data = try await pipeline.capturePhoto(flashMode: flash, rotationAngle: angle)
-                onPhoto?(data)
+                completePhoto(.success(data))
             } catch {
-                capturedQuad = nil
-                isAwaitingNextPage = false
-                onError?(error)
+                completePhoto(.failure(error))
             }
         }
     }
@@ -298,9 +317,9 @@ final class CameraController {
         let data = demo.photoData
         capturesInFlight += 1
         Task {
-            defer { capturesInFlight -= 1 }
-            try? await Task.sleep(for: .milliseconds(150))
-            if let data { onPhoto?(data) }
+            let slowShutter = ProcessInfo.processInfo.arguments.contains("-FLATLY_TEST_SLOW_SHUTTER")
+            try? await Task.sleep(for: .milliseconds(slowShutter ? 2500 : 150))
+            if let data { completePhoto(.success(data)) } else { completePhoto(.failure(CameraError.noPhotoData)) }
         }
     }
     #endif

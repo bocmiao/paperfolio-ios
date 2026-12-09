@@ -102,15 +102,17 @@ actor ScanProcessor {
                             focalLength35mm: nil)
     }
 
-    /// Render review pixels from the source without writing or applying a scan recipe.
+    /// Use the review canvas's upright, downsampled source. Normalized corners and 35 mm-equivalent
+    /// focal length keep the same paper proportions at preview and final resolution.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
-    nonisolated func previewScan(pageID: UUID, quad: Quadrilateral, quality: ScanQuality = .standard) async throws -> CGImage {
+    nonisolated func previewScan(source: CGImage, focalLength35mm: Double?, quad: Quadrilateral,
+                                 quality: ScanQuality = .standard) async throws -> CGImage {
+        try Task.checkCancellation()
         let limit = min(Self.reviewMaxDimension, quality.maxPixelDimension)
-        if quad == .fullFrame { return try decodedSource(pageID: pageID, maxDimension: limit).image }
-        let input = try decodedSource(pageID: pageID, maxDimension: quality.sourceDecodeLimit(pageArea: Double(quad.area)))
-        return try corrector.correct(input.image, to: quad, focalLength35mm: input.focal, maxDimension: limit)
+        if quad == .fullFrame { return try transforms.resized(source, maxDimension: limit) }
+        return try corrector.correct(source, to: quad, focalLength35mm: focalLength35mm, maxDimension: limit)
     }
 
     // MARK: Import

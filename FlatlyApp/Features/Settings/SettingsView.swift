@@ -88,8 +88,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Technical choices most people never change: which camera Scan opens and, for Offscan's
-    /// camera, edge review. Every section has a header, so the spacing between them is even.
+    /// Scanner selection and the optional edge review for imported images.
     private var advancedSection: some View {
         Section {
             Picker("Camera", selection: $cameraMode) {

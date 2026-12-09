@@ -64,12 +64,13 @@ struct CameraCaptureFlow: View {
                     finish(nil)
                 },
                 onDone: {
-                    guard pages.count > 0 else { return }
-                    // A photo arriving after this point would never be reviewed: drop it.
-                    controller.onPhoto = nil
-                    controller.stop()
-                    batchQuality = scanQuality
-                    phase = .reviewing
+                    controller.finishAfterCurrentPhoto {
+                        guard !isFinished, pages.count > 0 else { return }
+                        controller.onPhoto = nil
+                        controller.stop()
+                        batchQuality = scanQuality
+                        phase = .reviewing
+                    }
                 },
                 onDelete: { id in pages.remove(id, processor: services.processor) },
                 onAlbumError: { failed in
@@ -111,6 +112,7 @@ final class CaptureReviewDraft {
     var outlines: [UUID: Quadrilateral] = [:]
     var error: String?
     private(set) var savingPage: Int?
+    private(set) var stopAfterCurrentPage = false
     private var closed = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
@@ -126,6 +128,7 @@ final class CaptureReviewDraft {
             defer {
                 savingPage = nil
                 saveTask = nil
+                stopAfterCurrentPage = false
             }
             var prepared: [ScanProcessor.PreparedPage] = []
             for (index, shotID) in order.enumerated() {
@@ -142,13 +145,24 @@ final class CaptureReviewDraft {
                     self.error = "第 \(index + 1) 页保存失败。请重试，或移除此页后保存其余页面。\n\(error.localizedDescription)"
                     return
                 }
+                if stopAfterCurrentPage {
+                    for remainingID in order.dropFirst(index + 1) {
+                        pages.remove(remainingID, processor: services.processor)
+                    }
+                    break
+                }
             }
             guard !Task.isCancelled, !closed else { return }
-            // Only publish after all pages have rendered. A failed batch can safely render again.
+            // Publish the requested pages together. A failed batch can safely render again.
             closed = true
             onSaved(services.assembler.append(prepared, to: target).document)
         }
         return saveTask
+    }
+
+    func requestStopAfterCurrentPage() {
+        guard savingPage != nil, !closed else { return }
+        stopAfterCurrentPage = true
     }
 
     func discard(_ pages: CameraPageQueue, processor: ScanProcessor) {
@@ -188,8 +202,13 @@ struct CaptureBatchReview: View {
         NavigationStack {
             Group {
                 if let number = draft.savingPage {
-                    CaptureProgressView(title: Text("正在保存第 \(number) 页，共 \(pages.count) 页"),
-                                        fraction: Double(number - 1) / Double(max(1, pages.count)))
+                    let status = draft.stopAfterCurrentPage
+                        ? Text("正在完成第 \(number) 页，之后停止")
+                        : Text("正在保存第 \(number) 页，共 \(pages.count) 页")
+                    CaptureProgressView(title: status,
+                                        fraction: Double(number - 1) / Double(max(1, pages.count)),
+                                        onStop: returnToCamera == nil && number < pages.count && !draft.stopAfterCurrentPage
+                                            ? draft.requestStopAfterCurrentPage : nil)
                 } else if pages.shots.indices.contains(index) {
                     GeometryReader { geometry in
                         if geometry.size.width > geometry.size.height && geometry.size.height < 480 {
@@ -336,7 +355,8 @@ private struct CaptureReviewPage: View {
             if let page, let source {
                 let quad = outline ?? page.detection.quad
                 if preview && quad.isConvex {
-                    CaptureProofImage(pageID: page.id, quad: quad, number: index + 1, quality: quality)
+                    CaptureProofImage(source: source, focalLength35mm: page.focalLength35mm,
+                                      quad: quad, number: index + 1, quality: quality)
                         .id(quad)
                 } else {
                     VStack(spacing: 0) {
@@ -391,7 +411,8 @@ private struct CaptureReviewPage: View {
 }
 
 private struct CaptureProofImage: View {
-    let pageID: UUID
+    let source: CGImage
+    let focalLength35mm: Double?
     let quad: Quadrilateral
     let number: Int
     let quality: ScanQuality
@@ -419,7 +440,8 @@ private struct CaptureProofImage: View {
         .task(id: retry) {
             error = nil
             do {
-                let result = try await services.processor.previewScan(pageID: pageID, quad: quad, quality: quality)
+                let result = try await services.processor.previewScan(source: source, focalLength35mm: focalLength35mm,
+                                                                      quad: quad, quality: quality)
                 try Task.checkCancellation()
                 image = result
             } catch {

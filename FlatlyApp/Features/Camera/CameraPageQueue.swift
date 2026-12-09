@@ -18,6 +18,7 @@ final class CameraPageQueue {
     struct Page: Sendable {
         let id: UUID
         let detection: DetectedDocument
+        let focalLength35mm: Double?
     }
 
     /// One photo taken in this session.
@@ -83,7 +84,7 @@ final class CameraPageQueue {
             let thumbnail = Self.thumbnail(of: staged.image, quad: detection, focalLength35mm: staged.focalLength35mm)
             // `staged.image` (at most `thumbnailDimension * 2` px) is released when this task returns.
             await self?.didStage(shotID: shotID, thumbnail: thumbnail)
-            return Page(id: staged.id, detection: detection)
+            return Page(id: staged.id, detection: detection, focalLength35mm: staged.focalLength35mm)
         }
         tasks[shotID] = task
         lastTask = task
@@ -106,7 +107,7 @@ final class CameraPageQueue {
                     return nil
                 }
                 didStage(shotID: shotID, thumbnail: staged.image)
-                return Page(id: staged.id, detection: staged.detection)
+                return Page(id: staged.id, detection: staged.detection, focalLength35mm: staged.focalLength35mm)
             }
             tasks[shotID] = task
             lastTask = task

@@ -322,7 +322,7 @@ struct DocumentCameraScreen: View {
             if hasHardwareShutter && !controller.isAutoCaptureEnabled { return Text("对准文稿，按快门或音量键拍摄") }
             return Text("Point the camera at a document")
         }
-        if controller.isAutoCaptureEnabled && controller.isAwaitingNextPage { return Text("Show the next page") }
+        if controller.isAutoCaptureEnabled && controller.isAwaitingNextPage { return Text("换下一页，或按快门拍摄") }
         if detection.isTooSmall { return Text("Move closer") }
         if !controller.isAutoCaptureEnabled { return Text("边界已识别，按快门拍摄") }
         return Text("Hold steady…")
@@ -358,7 +358,7 @@ struct DocumentCameraScreen: View {
                         .accessibilityIdentifier("camera.hint")
                 }
                 Spacer(minLength: 0)
-                if pages.count > 0 {
+                if pages.count > 0 || controller.capturesInFlight > 0 {
                     Button(action: onDone) {
                         HStack(spacing: 3) {
                             Text("完成拍摄")
@@ -522,9 +522,9 @@ struct DocumentCameraScreen: View {
         controller.takePhoto()
     }
 
-    /// At least one page, and no photo still on its way (it would miss the review).
+    /// Done waits for any photo already requested; an album import keeps its own progress controls.
     private var canFinish: Bool {
-        pages.count > 0 && controller.capturesInFlight == 0 && albumTask == nil
+        (pages.count > 0 || controller.capturesInFlight > 0) && albumTask == nil
     }
 
     /// Called after the picker closes. The live camera and ordered selection feed the same

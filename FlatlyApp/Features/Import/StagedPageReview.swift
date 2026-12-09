@@ -2,7 +2,7 @@ import SwiftUI
 import FlatlyCore
 
 /// Sequential corner review of pages whose full photo is already stored as `source`
-/// (`ScanProcessor.stageImport`), shared by the import flow and Offscan's own camera.
+/// (`ScanProcessor.stageImport`) for Photos and Files imports.
 ///
 /// Shows page after page in `CornerAdjustView` (pre-filled with the detected quad, "Page 2 of 5",
 /// a hint when nothing was detected). Pages are staged lazily through `stage` and the next one is
@@ -11,8 +11,7 @@ import FlatlyCore
 /// Confirmed pages are perspective-corrected in the background one at a time from the stored
 /// source (`finishImport`), so confirming quickly queues ids rather than decoded photos.
 ///
-/// Reliably detected sheets skip the editor for the camera and, after staging, for photo/file
-/// imports that allow it. A pending discard decision holds the original stage task; Continue
+/// Imported photos with reliable edges skip the editor when the import preference permits it. A pending discard decision holds the original stage task; Continue
 /// reuses its result and Discard cleans up its source. "Use All" also reuses prefetched pages.
 ///
 /// Pages for which `needsReview` returns false (imported PDF pages) skip the corner editor: they are
@@ -47,18 +46,12 @@ struct StagedPageReview: View {
     /// When set, the corner editor offers "Use All": the current page is accepted as outlined
     /// and every remaining page with the edges this closure returns, without showing them.
     let detectedPage: (@MainActor (Int) async throws -> DetectedPage)?
-    /// When set, consulted before page `index` is staged. Returning a page accepts it with those
-    /// edges without showing it. Must not stage or create files; it may be called more than once
-    /// for the same index.
-    let autoAccept: (@MainActor (Int) async -> DetectedPage?)?
     /// False for pages that skip the corner editor (they are never staged).
     let needsReview: @MainActor (Int) -> Bool
     /// Prepares a page that skips the review. Throwing marks the page as failed.
     let prepareUnreviewed: (@MainActor (Int) async throws -> ScanProcessor.PreparedPage)?
     /// Title of the confirmation shown when cancelling.
     let cancelTitle: Text
-    /// Ask before discarding even when there is a single page.
-    let alwaysConfirmCancel: Bool
     let onComplete: @MainActor (_ document: ScanDocument?, _ failedIndices: [Int]) -> Void
     let onCancel: @MainActor () -> Void
 
@@ -68,8 +61,6 @@ struct StagedPageReview: View {
 
     @State private var phase: StagedPageReviewPhase = .staging(index: 0)
     @State private var didStart = false
-    /// The index `show(index:)` last started on (a prefetch never stages it a second time).
-    @State private var currentIndex = -1
     @State private var stagingTasks = StagedImportTasks()
     @State private var finishTasks: [Task<ScanProcessor.PreparedPage?, Never>] = []
     @State private var failedIndices: Set<Int> = []
@@ -86,11 +77,9 @@ struct StagedPageReview: View {
         cancelTitle: Text,
         scanQuality: ScanQuality,
         acceptsStagedDetection: Bool = false,
-        alwaysConfirmCancel: Bool = false,
         newDocumentTitle: String? = nil,
         stage: @escaping @MainActor (Int) async throws -> ScanProcessor.StagedImport,
         detectedPage: (@MainActor (Int) async throws -> DetectedPage)? = nil,
-        autoAccept: (@MainActor (Int) async -> DetectedPage?)? = nil,
         needsReview: @escaping @MainActor (Int) -> Bool = { _ in true },
         prepareUnreviewed: (@MainActor (Int) async throws -> ScanProcessor.PreparedPage)? = nil,
         onComplete: @escaping @MainActor (_ document: ScanDocument?, _ failedIndices: [Int]) -> Void,
@@ -101,11 +90,9 @@ struct StagedPageReview: View {
         self.cancelTitle = cancelTitle
         self.scanQuality = scanQuality
         self.acceptsStagedDetection = acceptsStagedDetection
-        self.alwaysConfirmCancel = alwaysConfirmCancel
         self.newDocumentTitle = newDocumentTitle
         self.stage = stage
         self.detectedPage = detectedPage
-        self.autoAccept = autoAccept
         self.needsReview = needsReview
         self.prepareUnreviewed = prepareUnreviewed
         self.onComplete = onComplete
@@ -160,7 +147,7 @@ struct StagedPageReview: View {
                 quad: staged.detection.quad,
                 onConfirm: { quad in confirm(staged, index: index, quad: quad) },
                 onCancel: {
-                    if pageCount > 1 || alwaysConfirmCancel { isCancelDialogPresented = true } else { cancelAll(current: staged) }
+                    if pageCount > 1 { isCancelDialogPresented = true } else { cancelAll(current: staged) }
                 },
                 onConfirmAll: detectedPage == nil || index + 1 >= pageCount
                     ? nil
@@ -203,7 +190,6 @@ struct StagedPageReview: View {
             complete()
             return
         }
-        currentIndex = index
         phase = .staging(index: index)
         if !needsReview(index) {
             // Waiting keeps "Preparing page x of y" accurate and prepares one page at a time.
@@ -215,17 +201,6 @@ struct StagedPageReview: View {
             return
         }
         Task {
-            if let page = await autoAccepted(index) {
-                guard !isFinished else { return }
-                if isStagingCancelDialogPresented {
-                    heldIndex = index
-                    return
-                }
-                // Corrected with its detected edges, never shown (no image is decoded).
-                enqueueFinish(pageID: page.id, index: index, quad: page.quad)
-                show(index: index + 1)
-                return
-            }
             guard !isFinished else { return }
             let staged = await stagingTask(for: index).value
             // cancelAll owns every cached task and releases its file once, including pending I/O.
@@ -265,21 +240,7 @@ struct StagedPageReview: View {
 
     private func prefetch(_ index: Int) {
         guard index < pageCount, !isFinished, needsReview(index) else { return }
-        guard autoAccept != nil else {
-            _ = stagingTask(for: index)
-            return
-        }
-        Task {
-            // A page that will be auto-accepted is never staged. `currentIndex < index`: a prefetch
-            // that resumes after `show(index:)` started on it must not stage it a second time.
-            guard await autoAccepted(index) == nil, !isFinished, currentIndex < index else { return }
-            _ = stagingTask(for: index)
-        }
-    }
-
-    private func autoAccepted(_ index: Int) async -> DetectedPage? {
-        guard let autoAccept else { return nil }
-        return await autoAccept(index)
+        _ = stagingTask(for: index)
     }
 
     private func confirm(_ staged: ScanProcessor.StagedImport, index: Int, quad: Quadrilateral) {
@@ -330,7 +291,7 @@ struct StagedPageReview: View {
 
     /// Cancel while a page is staged or prepared: confirm when other pages would be lost too.
     private func requestStagingCancel() {
-        if pageCount > 1 || alwaysConfirmCancel {
+        if pageCount > 1 {
             isStagingCancelDialogPresented = true
         } else {
             cancelAll(current: nil)

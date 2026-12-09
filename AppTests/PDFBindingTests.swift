@@ -116,6 +116,34 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(preview.height, 300)
     }
 
+    @MainActor func testCameraProofUsesStagedEXIFFocalLengthAndMatchesFullResolutionSave() async throws {
+        let services = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let size = CGSize(width: 756, height: 1008)
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }.cgImage)
+        let pages = CameraPageQueue()
+        let jpeg = try ImageCodec().jpegData(image, quality: 0.9, focalLength35mm: 26)
+        pages.add(jpeg, processor: services.processor, isCameraPhoto: false)
+        let staged = await pages.page(at: 0)
+        let page = try XCTUnwrap(staged)
+        XCTAssertEqual(page.focalLength35mm, 26)
+        // A4 paper pitched 30° at a 26 mm-equivalent camera. Ignoring EXIF squashes the sheet.
+        let quad = Quadrilateral(topLeft: CGPoint(x: 0.23868, y: 0.86570), topRight: CGPoint(x: 0.88429, y: 0.86570),
+                                 bottomRight: CGPoint(x: 0.76396, y: 0.34383), bottomLeft: CGPoint(x: 0.32051, y: 0.34383))
+        let canvas = try await services.processor.loadImage(pageID: page.id, kind: .source, maxDimension: 756)
+        let preview = try await services.processor.previewScan(source: canvas, focalLength35mm: page.focalLength35mm, quad: quad)
+        let saved = try await services.processor.finishImport(pageID: page.id, quad: quad, recipe: ScanQuality.detailed.scanRecipe)
+        let ratio = Double(preview.height) / Double(preview.width)
+        XCTAssertEqual(ratio, 297.0 / 210.0, accuracy: 0.015)
+        XCTAssertEqual(ratio, Double(saved.heightPx) / Double(saved.widthPx), accuracy: 0.01)
+        XCTAssertGreaterThan(saved.widthPx, preview.width * 2)
+    }
+
     @MainActor func testCameraReviewRetriesTheWholeDraftInOrderAndKeepsItsOriginals() async throws {
         let services = try AppServices.makeEphemeral()
         let store = services.store.imageStore
@@ -165,9 +193,47 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(ordered.map(\.detectedQuad), [quad, .fullFrame])
         XCTAssertTrue(ordered.allSatisfy { $0.hasSource && $0.ocr == nil })
         XCTAssertEqual(try store.read(for: a.id, kind: .source), original)
-        let preview = try await services.processor.previewScan(pageID: a.id, quad: quad)
+        let reviewSource = try await services.processor.loadImage(pageID: a.id, kind: .source, maxDimension: ScanProcessor.reviewMaxDimension)
+        let preview = try await services.processor.previewScan(source: reviewSource, focalLength35mm: a.focalLength35mm, quad: quad)
         XCTAssertEqual(preview.width, ordered[0].widthPx)
         XCTAssertEqual(preview.height, ordered[0].heightPx)
+    }
+
+    @MainActor func testStoppingSystemScanKeepsTheCurrentPageAndExcludesTheRest() async throws {
+        let services = try AppServices.makeEphemeral()
+        let store = services.store.imageStore
+        defer { try? FileManager.default.removeItem(at: store.rootDirectory) }
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 64, height: 96)).image { _ in }.cgImage)
+        let existing = try await services.processor.preparePage(correctedImage: image)
+        let target = services.assembler.append([existing], to: nil).document
+        let pages = CameraPageQueue()
+        pages.addSystemPages(CapturedImageQueue(count: 3) { _ in image }, processor: services.processor)
+        var stagedIDs: [UUID] = []
+        for index in 0..<3 {
+            let page = await pages.page(at: index)
+            stagedIDs.append(try XCTUnwrap(page).id)
+        }
+
+        let draft = CaptureReviewDraft()
+        var publications = 0
+        let work = try XCTUnwrap(draft.save(pages, quality: .standard, services: services, target: target) { document in
+            XCTAssertEqual(document.id, target.id)
+            publications += 1
+        })
+        // The save begins on page 1; request the stop on the same actor before its render finishes.
+        XCTAssertEqual(draft.savingPage, 1)
+        draft.requestStopAfterCurrentPage()
+        await work.value
+
+        XCTAssertEqual(publications, 1)
+        XCTAssertEqual(target.orderedPages.map(\.id), [existing.id, stagedIDs[0]])
+        XCTAssertEqual(pages.count, 1)
+        for unused in stagedIDs.dropFirst() {
+            XCTAssertNil(services.store.page(id: unused))
+            XCTAssertFalse(store.exists(for: unused, kind: .processed))
+        }
+        XCTAssertNil(draft.savingPage)
+        XCTAssertNil(draft.error)
     }
 
     @MainActor func testSystemCameraQueuesPagesLazilyAndReportsFailedPages() throws {

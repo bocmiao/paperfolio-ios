@@ -244,7 +244,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
     }
 
     @MainActor func testChineseCameraCaptureModeAndFirstPage() {
-        let app = launch(samples: true, arguments: ["-reviewEdgesAfterScan", "NO"])
+        let app = launch(samples: true, arguments: ["-reviewEdgesAfterScan", "NO", "-FLATLY_TEST_SLOW_SHUTTER"])
         _ = firstSampleCard(in: app)
         app.buttons["library.scanButton"].tap()
         let finder = app.descendants(matching: .any).matching(identifier: "camera.viewfinder").firstMatch
@@ -265,6 +265,8 @@ final class PaperfolioWorkflowTests: XCTestCase {
         shutter.tap()
         let thumbnail = app.buttons["camera.thumbnail"]
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 12))
+        let firstPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "1"), object: thumbnail)
+        XCTAssertEqual(XCTWaiter.wait(for: [firstPage], timeout: 10), .completed)
         let done = app.buttons["camera.done"]
         XCTAssertLessThan(app.buttons["camera.photos"].frame.midX, shutter.frame.midX)
         XCTAssertGreaterThan(thumbnail.frame.midX, shutter.frame.midX)
@@ -272,8 +274,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         capture(app, name: "09-原生相机演示样张")
         chooseQuality("detailed", "4032")
         shutter.tap()
-        let twoPages = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "2"), object: thumbnail)
-        XCTAssertEqual(XCTWaiter.wait(for: [twoPages], timeout: 15), .completed)
+        // Press Done while the second photo is still being delivered.
         done.tap()
         let handle = app.descendants(matching: .any).matching(identifier: "corner.topLeft").firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 20))

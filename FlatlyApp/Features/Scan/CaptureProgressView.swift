@@ -37,9 +37,9 @@ struct CaptureProgressView: View {
                         .accessibilityIdentifier("capture.progress.cancel")
                 }
                 if let onStop {
-                    Button("Stop", action: onStop)
+                    Button("停止并保留已处理页", action: onStop)
                         .buttonStyle(.bordered)
-                        .accessibilityHint(Text("Keeps the pages processed so far."))
+                        .accessibilityHint(Text("当前页完成后停止，其余页面将移除。"))
                         .accessibilityIdentifier("capture.stop")
                 }
             }
