@@ -58,6 +58,13 @@ struct PageStudioRendererTests {
         }
         #expect(flat.rgba(x: 177, y: 140).r == original.rgba(x: 177, y: 140).r)
         #expect(png.range(of: Data(sourceText.utf8)) == nil)
+        let smallPNG = try PageStudioRenderer().redactedPNG(page, masks: [.init(x: 0, y: 0, width: 1, height: 0.4)], maxDimension: 160)
+        let smallSource = try #require(CGImageSourceCreateWithData(smallPNG as CFData, nil))
+        let small = try #require(CGImageSourceCreateImageAtIndex(smallSource, 0, nil))
+        #expect(small.width == 160 && small.height == 90)
+        #expect(smallPNG.range(of: Data(sourceText.utf8)) == nil)
+        let maskedPixel = PixelBuffer(small).rgba(x: 80, y: 20)
+        #expect(maskedPixel.r == 0 && maskedPixel.g == 0 && maskedPixel.b == 0 && maskedPixel.a == 255)
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary?
         // ImageIO may derive dimensions and color space from the pixel headers even when
         // the PNG has no serialized EXIF. Verify both the on-disk chunks and decoded fields.

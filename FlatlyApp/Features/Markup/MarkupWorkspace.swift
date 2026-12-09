@@ -106,12 +106,123 @@ private struct MarkupDraft: Identifiable {
     }
 }
 
-private struct MarkupPDFFile: FileDocument {
+/// A frozen, annotated PDF. Each compression is made from the same draft and Files receives
+/// precisely the bytes whose size was shown, without re-serializing the document.
+struct MarkupPDFFile: FileDocument, Identifiable {
     static var readableContentTypes: [UTType] { [.pdf] }
+    let id = UUID()
     let bytes: Data
     init(_ data: Data) { bytes = data }
     init(configuration: ReadConfiguration) throws { bytes = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }
+}
+
+/// PDFKit encoding cannot be interrupted mid-page. Serializing each sheet’s work bounds memory
+/// when the user changes compression while a long document is being encoded.
+actor MarkupPDFEncoder {
+    func compressed(_ original: MarkupPDFFile, level: CompressionLevel) throws -> MarkupPDFFile {
+        try Task.checkCancellation()
+        guard level != .low else { return original }
+        guard let pdf = PDFDocument(data: original.bytes) else { throw CocoaError(.fileReadCorruptFile) }
+        // PDFKit optimizes embedded images while leaving the native text and annotation objects in the document.
+        var options: [PDFDocumentWriteOption: Any] = [.saveImagesAsJPEGOption: true,
+                                                      .burnInAnnotationsOption: false, .saveTextFromOCROption: false]
+        if level == .high { options[.optimizeImagesForScreenOption] = true }
+        guard let result = pdf.dataRepresentation(options: options) else { throw CocoaError(.fileWriteUnknown) }
+        try Task.checkCancellation()
+        return result.count < original.bytes.count ? MarkupPDFFile(result) : original
+    }
+}
+
+private struct MarkupExportSheet: View {
+    let original: MarkupPDFFile
+    let filename: String
+    let onSaved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var encoder = MarkupPDFEncoder()
+    @State private var level: CompressionLevel = .low
+    @State private var ready: (level: CompressionLevel, file: MarkupPDFFile)?
+    @State private var saving = false
+    @State private var problem: String?
+    @State private var retry = 0
+
+    private struct Generation: Equatable {
+        let level: CompressionLevel
+        let retry: Int
+    }
+
+    private var finishedFile: MarkupPDFFile? { ready?.level == level ? ready?.file : nil }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("压缩方式", selection: $level) {
+                        Text("保留原样").tag(CompressionLevel.low)
+                        Text("JPEG 压缩").tag(CompressionLevel.medium)
+                        Text("屏幕优化").tag(CompressionLevel.high)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("markup.compression")
+                } header: { Text("扫描图片压缩") } footer: {
+                    switch level {
+                    case .low: Text("保留批注副本中的图像质量。")
+                    case .medium: Text("用 JPEG 编码压缩图片，保留页面尺寸和可编辑的批注。")
+                    case .high: Text("按屏幕阅读分辨率缩小图片并使用 JPEG 编码，保留文字和批注。")
+                    }
+                }
+                Section("成品大小") {
+                    if let finishedFile {
+                        let bytes = Int64(finishedFile.bytes.count)
+                        LabeledContent(MeasuredExport.sizeLabel(bytes)) { Text("\(bytes.formatted()) 字节") }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(Text(verbatim: String(bytes)))
+                            .accessibilityIdentifier("markup.resultBytes")
+                        if level != .low, finishedFile.id == original.id {
+                            Text("此次压缩未减小文件，已保留原副本。").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else if let problem {
+                        Text(problem).foregroundStyle(.secondary)
+                        Button("重新生成") { retry += 1 }
+                    } else { ProgressView("正在生成批注 PDF…") }
+                }
+                Section {
+                    Button {
+                        saving = true
+                    } label: { Label("保存到文件", systemImage: "folder") }
+                    .disabled(finishedFile == nil)
+                    .accessibilityIdentifier("markup.saveFile")
+                }
+            }
+            .navigationTitle("导出批注 PDF")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
+            }
+        }
+        .task(id: Generation(level: level, retry: retry)) { await generate() }
+        .fileExporter(isPresented: $saving, document: finishedFile, contentType: .pdf, defaultFilename: filename) { result in
+            switch result {
+            case .success: onSaved(); dismiss()
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { problem = error.localizedDescription; ready = nil }
+            }
+        }
+    }
+
+    private func generate() async {
+        let selected = level
+        ready = nil
+        problem = nil
+        do {
+            let file = selected == .low ? original : try await encoder.compressed(original, level: selected)
+            guard !Task.isCancelled, level == selected else { return }
+            ready = (selected, file)
+        } catch {
+            if !Task.isCancelled, level == selected { problem = error.localizedDescription }
+        }
+    }
 }
 
 struct MarkupWorkspace: View {
@@ -122,8 +233,7 @@ struct MarkupWorkspace: View {
     @State private var attempt = 0
     @State private var searchable = false
     @State private var loadError: String?
-    @State private var payload: MarkupPDFFile?
-    @State private var saving = false
+    @State private var exportDraft: MarkupPDFFile?
     @State private var status: String?
     @State private var discardPrompt = false
 
@@ -182,10 +292,15 @@ struct MarkupWorkspace: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("另存副本") {
-                    guard let data = session.pdf?.dataRepresentation() else { session.message = "无法生成 PDF 副本。"; return }
-                    payload = MarkupPDFFile(data)
-                    saving = true
-                }.disabled(session.pdf == nil)
+                    let options: [PDFDocumentWriteOption: Any] = [.burnInAnnotationsOption: false, .saveTextFromOCROption: false]
+                    guard let data = session.pdf?.dataRepresentation(options: options) else {
+                        session.message = "无法生成 PDF 副本。"
+                        return
+                    }
+                    exportDraft = MarkupPDFFile(data)
+                }
+                .disabled(session.pdf == nil)
+                .accessibilityIdentifier("markup.export")
             }
         }
         .task(id: attempt) { await load() }
@@ -199,13 +314,11 @@ struct MarkupWorkspace: View {
         .alert("PDF 批注", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
             Button("好") { session.message = nil }
         } message: { Text(session.message ?? "") }
-        .fileExporter(isPresented: $saving, document: payload, contentType: .pdf,
-                      defaultFilename: DocumentNaming.fileName(for: document.title, suffix: "-批注", pathExtension: "pdf")) { result in
-            payload = nil
-            switch result {
-            case .success: session.dirty = false; status = "已另存带批注的 PDF。"
-            case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError { session.message = error.localizedDescription }
+        .sheet(item: $exportDraft) { snapshot in
+            MarkupExportSheet(original: snapshot,
+                              filename: DocumentNaming.fileName(for: document.title, suffix: "-批注", pathExtension: "pdf")) {
+                session.dirty = false
+                status = "已另存带批注的 PDF。"
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) { notification in

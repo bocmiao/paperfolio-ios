@@ -251,6 +251,54 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertNil(queue.next())
         XCTAssertEqual(requested, [0, 1, 2])
     }
+    @MainActor func testMarkupPDFCompressionKeepsEditableAnnotationsAndNativeText() async throws {
+        // A large lossless image painted into a small page gives screen optimization work to do.
+        let edge = 1600
+        var noise = [UInt8](repeating: 0, count: edge * edge)
+        var seed: UInt32 = 321
+        for i in noise.indices {
+            seed = 1_664_525 &* seed &+ 1_013_904_223
+            noise[i] = UInt8(truncatingIfNeeded: seed >> 24)
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(noise) as CFData))
+        let raster = try XCTUnwrap(CGImage(width: edge, height: edge, bitsPerComponent: 8, bitsPerPixel: 8,
+                                           bytesPerRow: edge, space: CGColorSpaceCreateDeviceGray(),
+                                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 320, height: 400)).pdfData { context in
+            context.beginPage()
+            context.cgContext.draw(raster, in: CGRect(x: 30, y: 40, width: 230, height: 230))
+            ("Invoice 2026" as NSString).draw(at: CGPoint(x: 16, y: 12), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+        }
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let first = try XCTUnwrap(document.page(at: 0))
+        let range = try XCTUnwrap(document.findString("Invoice", withOptions: []).first).bounds(for: first)
+        let highlight = try XCTUnwrap(PDFMarkup.highlight(on: first, rect: range))
+        _ = try XCTUnwrap(PDFMarkup.note(on: first, at: CGPoint(x: 25, y: 200), text: "保留校对意见"))
+        _ = try XCTUnwrap(PDFMarkup.ink(on: first, points: [CGPoint(x: 50, y: 90), CGPoint(x: 70, y: 100)]))
+        let snapshot = MarkupPDFFile(try XCTUnwrap(document.dataRepresentation()))
+        let encoder = MarkupPDFEncoder()
+        for level in CompressionLevel.allCases {
+            let ready = try await encoder.compressed(snapshot, level: level)
+            if level == .low { XCTAssertEqual(ready.bytes, snapshot.bytes) }
+            if level == .high { XCTAssertLessThan(ready.bytes.count, snapshot.bytes.count) }
+            XCTAssertLessThanOrEqual(ready.bytes.count, snapshot.bytes.count)
+            let reopened = try XCTUnwrap(PDFDocument(data: ready.bytes))
+            let page = try XCTUnwrap(reopened.page(at: 0))
+            XCTAssertEqual(page.bounds(for: .mediaBox), first.bounds(for: .mediaBox))
+            XCTAssertTrue(page.string?.contains("Invoice 2026") == true)
+            XCTAssertEqual(page.annotations.count, 3)
+            let mark = try XCTUnwrap(page.annotations.first { PDFMarkup.isAnnotation($0, ofType: .highlight) })
+            XCTAssertTrue(mark.bounds.intersects(highlight.bounds))
+            XCTAssertEqual(mark.quadrilateralPoints?.count, 4)
+            let note = try XCTUnwrap(page.annotations.first { PDFMarkup.isAnnotation($0, ofType: .freeText) })
+            XCTAssertEqual(note.contents, "保留校对意见")
+            let ink = try XCTUnwrap(page.annotations.first { PDFMarkup.isAnnotation($0, ofType: .ink) })
+            XCTAssertTrue(ink.paths?.isEmpty == false)
+        }
+        XCTAssertEqual(first.annotations.count, 3)
+    }
+
     @MainActor func testRasterExportUsesEditedPageDimensionsAndPreservesPageOrder() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -304,6 +352,49 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(file.pathExtension, "jpg")
         let compressed = try ImageCodec().decode(contentsOf: file)
         XCTAssertEqual(compressed.width, CompressionLevel.high.maxPixelDimension)
+    }
+
+    @MainActor func testLongJPEGQualityChangesMeasuredFileBytesWithoutChangingWidthOrHeight() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("textured.png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 360, height: 180), format: format)
+        let data = source.pngData { context in
+            for y in stride(from: 0, to: 180, by: 2) {
+                for x in stride(from: 0, to: 360, by: 2) {
+                    let shade = ((x * 19) ^ (y * 71)) % 256
+                    context.cgContext.setFillColor(gray: CGFloat(shade) / 255, alpha: 1)
+                    context.fill(CGRect(x: x, y: y, width: 2, height: 2))
+                }
+            }
+        }
+        try data.write(to: sourceURL)
+        let pages = [1, 2].map { LongImageExporter.Source(number: $0, url: sourceURL) }
+        let width = 720
+        var sizes: [CompressionLevel: Int64] = [:]
+        for level in CompressionLevel.allCases {
+            let url = root.appendingPathComponent(level.rawValue + ".jpg")
+            _ = try await LongImageExporter.write(pages, width: width, compression: level, to: url) { _ in }
+            let result = try await MeasuredExport.measure([url])
+            let bytes = try Data(contentsOf: url)
+            let image = try ImageCodec().decode(bytes)
+            XCTAssertEqual(result.urls, [url])
+            XCTAssertEqual(result.totalBytes, Int64(bytes.count))
+            XCTAssertEqual(image.width, width)
+            XCTAssertEqual(image.height, 720)
+            sizes[level] = result.totalBytes
+        }
+        let best = try XCTUnwrap(sizes[.low])
+        let balanced = try XCTUnwrap(sizes[.medium])
+        XCTAssertGreaterThan(best, balanced)
+        XCTAssertGreaterThan(balanced, try XCTUnwrap(sizes[.high]))
+        let legacyURL = root.appendingPathComponent("default.jpg")
+        _ = try await LongImageExporter.write(pages, width: width, to: legacyURL) { _ in }
+        let legacy = try await MeasuredExport.measure([legacyURL])
+        XCTAssertEqual(legacy.totalBytes, best)
     }
 
     @MainActor func testReorderingNativePDFPreservesUnicodeTextAndRotation() throws {

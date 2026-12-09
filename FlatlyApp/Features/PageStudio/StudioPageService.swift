@@ -127,7 +127,7 @@ struct StudioPageService: Sendable {
         }
     }
 
-    func writeRedactions(_ pages: [StudioInput], documentID: UUID) async throws -> [URL] {
+    func writeRedactions(_ pages: [StudioInput], documentID: UUID, resolution: PNGExportResolution = .original) async throws -> [URL] {
         let directory = try ScanProcessor.makeExportDirectory(for: documentID)
         var result: [URL] = []
         do {
@@ -138,7 +138,7 @@ struct StudioPageService: Sendable {
                     throw FlatlyCoreError.processingFailed("第\(page.pageNumber)页已更改，请重新核对遮盖区域。")
                 }
                 let image = try ImageCodec().decode(source)
-                let data = try PageStudioRenderer().redactedPNG(image, masks: page.regions)
+                let data = try PageStudioRenderer().redactedPNG(image, masks: page.regions, maxDimension: resolution.maxPixelDimension)
                 let url = directory.appendingPathComponent("遮敏副本-第\(page.pageNumber)页.png")
                 try data.write(to: url, options: [.atomic, .completeFileProtection])
                 result.append(url)

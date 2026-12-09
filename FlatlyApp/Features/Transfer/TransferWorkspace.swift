@@ -15,6 +15,8 @@ struct TransferWorkspace: View {
     @State private var error: String?
     @State private var lastOperation: Operation?
     @State private var task: Task<Void, Never>?
+    @State private var localResult: MeasuredExport?
+    @AppStorage("transferPDFCompression") private var compression: CompressionLevel = .medium
     @State private var saveFiles: ExportedFiles?
     @State private var stagedFile: URL?
 
@@ -28,6 +30,11 @@ struct TransferWorkspace: View {
     var body: some View {
         Form {
             Section {
+                Picker("PDF 压缩质量", selection: $compression) {
+                    ForEach(CompressionLevel.allCases, id: \.self) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                }
                 Button("存到文件或 iCloud Drive", systemImage: "folder") { run(.localCopy) }
             } footer: {
                 Text("由系统选择保存位置，可选本机、iCloud Drive 或已连接的文件提供商。")
@@ -104,6 +111,7 @@ struct TransferWorkspace: View {
             error = nil; status = ""; lastOperation = nil
         }
         .onDisappear { task?.cancel() }
+        .modifier(ExportResultPresenter(result: $localResult))
         .sheet(item: $saveFiles, onDismiss: cleanupStaged) { result in
             DocumentExportPicker(urls: result.urls) { saved in
                 status = saved ? "已保存到所选文件位置。" : "已取消保存。"
@@ -126,7 +134,7 @@ struct TransferWorkspace: View {
 
     private func currentPDF() async throws -> URL {
         guard let request = try await ExportService.prepareRequest(documentID: document.id, format: .pdf, pageSize: .a4,
-                                                                  compression: .medium, services: services) else {
+                                                                  compression: compression, services: services) else {
             throw WebDAVError.invalid("没有可导出的页面。")
         }
         guard let result = try await ExportService.export(request, services: services).first else {
@@ -145,9 +153,15 @@ struct TransferWorkspace: View {
                 if case .localCopy = operation {
                     status = "正在生成 PDF…"
                     let url = try await currentPDF()
-                    stagedFile = url
-                    saveFiles = ExportedFiles(urls: [url])
-                    status = "请选择保存位置。"
+                    do {
+                        let file = try await MeasuredExport.measure([url])
+                        try Task.checkCancellation()
+                        localResult = file
+                        status = "已生成 PDF · \(MeasuredExport.sizeLabel(file.totalBytes))"
+                    } catch {
+                        ScanProcessor.removeTemporaryExport([url])
+                        throw error
+                    }
                     return
                 }
                 let directory = try WebDAVDirectory(address)

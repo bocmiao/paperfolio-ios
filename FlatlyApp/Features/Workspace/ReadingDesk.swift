@@ -14,8 +14,8 @@ struct ReadingDesk: View {
     @State private var speaking = AVSpeechSynthesizer()
     @State private var translating = false
     @State private var notice = ""
-    @State private var export: URL?
-    @State private var showSave = false
+    @State private var resultFiles: MeasuredExport?
+    @State private var exporting = false
 
     private var key: String { "paperfolio.fields." + document.id.uuidString }
     private var text: String { document.orderedPages.indices.contains(page) ? document.orderedPages[page].ocrText : "" }
@@ -49,16 +49,11 @@ struct ReadingDesk: View {
                     }
                 }
                 Button("导出票据 CSV") {
-                    do {
-                        let folder = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("PaperfolioExtras").appendingPathComponent(UUID().uuidString)
-                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                        let url = folder.appendingPathComponent("票据.csv")
-                        try fields.csv.write(to: url, atomically: true, encoding: .utf8)
-                        export = url
-                        showSave = true
-                    } catch { notice = error.localizedDescription }
+                    guard !exporting else { return }
+                    exporting = true
+                    Task { await exportReceipt() }
                 }
+                .disabled(exporting)
             } header: { Text("票据字段") } footer: {
                 Text("请对照原件核对。仅提取明确标有总额、票号等字样的候选值，金额沿用原票币种。")
             }
@@ -90,12 +85,22 @@ struct ReadingDesk: View {
                 ?? .suggest(from: document.ocrText)
         }
         .onDisappear { speaking.stopSpeaking(at: .immediate) }
-        .sheet(isPresented: $showSave) {
-            if let export { DocumentExportPicker(urls: [export]) { saved in
-                showSave = false
-                if saved { notice = "票据 CSV 已保存。" }
-            } }
-        }
+        .modifier(ExportResultPresenter(result: $resultFiles))
+    }
+
+    @MainActor private func exportReceipt() async {
+        defer { exporting = false }
+        do {
+            let folder = try ScanProcessor.makeExportDirectory(for: document.id)
+            let url = folder.appendingPathComponent("票据.csv")
+            do {
+                try fields.csv.write(to: url, atomically: true, encoding: .utf8)
+                resultFiles = try await MeasuredExport.measure([url])
+            } catch {
+                ScanProcessor.removeTemporaryExport([url])
+                throw error
+            }
+        } catch { notice = error.localizedDescription }
     }
 }
 

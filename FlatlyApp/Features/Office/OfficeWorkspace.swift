@@ -23,10 +23,20 @@ private extension OfficeFormat {
 }
 
 private struct OfficeFile: FileDocument {
-    static var readableContentTypes: [UTType] { OfficeFormat.allCases.map(\.contentType) }
+    static var readableContentTypes: [UTType] { OfficeFormat.allCases.map(\.contentType) + [.zip] }
     let data: Data
-    init(_ data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    let name: String
+    let type: UTType
+    init(_ data: Data, name: String, type: UTType) {
+        self.data = data
+        self.name = name
+        self.type = type
+    }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+        name = configuration.file.preferredFilename ?? "文稿"
+        type = configuration.contentType
+    }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
@@ -34,6 +44,8 @@ struct OfficeWorkspace: View {
     let document: ScanDocument
     @Environment(AppServices.self) private var services
     @State private var format = OfficeFormat.docx
+    @State private var compressPackage = true
+    @State private var zipText = false
     @State private var exportTask: Task<Void, Never>?
     @State private var payload: OfficeFile?
     @State private var saving = false
@@ -53,6 +65,15 @@ struct OfficeWorkspace: View {
                     }
                 }.pickerStyle(.navigationLink)
             } header: { Text("输出格式") } footer: { Text(format.details) }
+            Section {
+                if format == .txt || format == .csv {
+                    Toggle("封装为 ZIP 压缩包", isOn: $zipText)
+                        .accessibilityIdentifier("office.zipText")
+                } else {
+                    Toggle("无损压缩文件", isOn: $compressPackage)
+                        .accessibilityIdentifier("office.compressPackage")
+                }
+            }
             if needsText {
                 Section {
                     NavigationLink { OCRTextView(document: document) } label: {
@@ -96,12 +117,23 @@ struct OfficeWorkspace: View {
                         Spacer()
                         Button("取消") { exportTask?.cancel() }.frame(minHeight: 44)
                     }
+                } else if let payload {
+                    Text(payload.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text("\(MeasuredExport.sizeLabel(Int64(payload.data.count))) · \(payload.data.count.formatted()) 字节")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("office.resultSize")
+                    Button { saving = true } label: {
+                        Label("Save to Files", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("office.confirmSave")
                 } else {
                     Button {
                         savedName = nil
                         exportTask = Task { await prepare() }
                     } label: {
-                        Label("保存 \(format.rawValue.uppercased()) 到文件", systemImage: "square.and.arrow.down")
+                        Label("生成文件并查看大小", systemImage: "doc.badge.gearshape")
                             .frame(maxWidth: .infinity, minHeight: 38)
                     }.buttonStyle(.borderedProminent)
                         .disabled(document.pages.isEmpty || needsText || saving)
@@ -110,13 +142,17 @@ struct OfficeWorkspace: View {
             }.padding(.horizontal).padding(.vertical, 8).background(.bar)
         }
         .navigationTitle("Office 导出")
-        .onChange(of: format) { savedName = nil }
-        .fileExporter(isPresented: $saving, document: payload, contentType: format.contentType,
-                      defaultFilename: DocumentNaming.fileName(for: document.title, pathExtension: format.rawValue)) { result in
+        .onChange(of: format) { invalidateResult() }
+        .onChange(of: zipText) { invalidateResult() }
+        .onChange(of: compressPackage) { invalidateResult() }
+        .onChange(of: document.modifiedAt) { invalidateResult() }
+        .fileExporter(isPresented: $saving, document: payload, contentType: payload?.type ?? format.contentType,
+                      defaultFilename: payload?.name) { result in
+            let size = payload.map { MeasuredExport.sizeLabel(Int64($0.data.count)) }
             payload = nil
             switch result {
             case let .success(url):
-                savedName = url.lastPathComponent
+                savedName = [url.lastPathComponent, size].compactMap { $0 }.joined(separator: " · ")
                 UIAccessibility.post(notification: .announcement, argument: "已保存 \(url.lastPathComponent)")
             case let .failure(error):
                 if (error as NSError).code != NSUserCancelledError { errorText = error.localizedDescription }
@@ -126,6 +162,12 @@ struct OfficeWorkspace: View {
             Button("好") { errorText = nil }
         } message: { Text(errorText ?? "") }
         .onDisappear { exportTask?.cancel() }
+    }
+
+    private func invalidateResult() {
+        guard !saving else { return }
+        payload = nil
+        savedName = nil
     }
 
     private func reviewRow(page: ScanPage, symbol: String, detail: String) -> some View {
@@ -161,16 +203,24 @@ struct OfficeWorkspace: View {
             return
         }
         let chosen = format
+        let compress = compressPackage
+        let wrap = (chosen == .txt || chosen == .csv) && zipText
+        let rawName = DocumentNaming.fileName(for: current.title, pathExtension: chosen.rawValue)
+        let fileName = wrap ? DocumentNaming.fileName(for: current.title, suffix: "." + chosen.rawValue, pathExtension: "zip") : rawName
         do {
-            let data = try await Task.detached(priority: .userInitiated) { try OfficeWriter.data(format: chosen, pages: pages) }.value
+            let worker = Task.detached(priority: .userInitiated) {
+                let bytes = try OfficeWriter.data(format: chosen, pages: pages, compressPackage: compress)
+                try Task.checkCancellation()
+                return wrap ? try OfficeArchive.wrapping(bytes, fileName: rawName) : bytes
+            }
+            let data = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             try Task.checkCancellation()
             guard let latest = services.store.document(id: id), latest.deletedAt == nil, latest.modifiedAt == modified,
                   latest.orderedPages.map(\.id) == ids, !ids.contains(where: { services.assembler.isRendering(pageID: $0) }) else {
                 errorText = "文档刚刚更新，请重新生成文件。"
                 return
             }
-            payload = OfficeFile(data)
-            saving = true
+            payload = OfficeFile(data, name: fileName, type: wrap ? .zip : chosen.contentType)
         } catch is CancellationError {
             return
         } catch { errorText = error.localizedDescription }

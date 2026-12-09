@@ -51,6 +51,8 @@ struct QRCodeMakerWorkspace: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("生成的二维码")
                         .accessibilityIdentifier("qrMaker.preview")
+                    Text("PNG · \(result.data.count.formatted()) 字节")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button {
                         feedback = nil
                         saving = true

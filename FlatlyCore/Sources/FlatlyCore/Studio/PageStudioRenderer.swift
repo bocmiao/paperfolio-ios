@@ -52,13 +52,15 @@ public struct PageStudioRenderer: Sendable {
 
     /// A fresh opaque raster, with no source metadata, OCR strings, annotations, or original
     /// file attachments. Every marked pixel is overwritten before the single PNG image is encoded.
-    public func redactedPNG(_ image: CGImage, masks: [CGRect]) throws -> Data {
+    public func redactedPNG(_ image: CGImage, masks: [CGRect], maxDimension: Int? = nil) throws -> Data {
         guard !masks.isEmpty else { throw FlatlyCoreError.processingFailed("Select at least one area to redact") }
         let flattened = try raster(image, ink: .none, regions: masks, fill: 0)
+        // Every source pixel in the mask is removed before resampling.
+        let output = try maxDimension.map { try ImageTransforms().resized(flattened, maxDimension: $0) } ?? flattened
         let data = NSMutableData()
         guard let encoder = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { throw FlatlyCoreError.encodingFailed }
-        CGImageDestinationAddImage(encoder, flattened, nil)
+        CGImageDestinationAddImage(encoder, output, nil)
         guard CGImageDestinationFinalize(encoder) else { throw FlatlyCoreError.encodingFailed }
         return try pixelOnlyPNG(data as Data)
     }

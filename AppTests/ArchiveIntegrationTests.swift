@@ -3,6 +3,18 @@ import FlatlyCore
 @testable import Paperfolio
 
 final class ArchiveIntegrationTests: XCTestCase {
+    func testOfficePackagesUseDeflateWhenRequestedOnIOS() throws {
+        let line = OCRLine(text: String(repeating: "校对样张 ", count: 40), boundingBox: CGRect(x: 0, y: 0, width: 1, height: 0.1), confidence: 1)
+        let pages = [OfficePage(result: OCRResult(lines: [line]), imageAspectRatio: 0.7)]
+        for format in [OfficeFormat.docx, .xlsx, .pptx] {
+            let stored = try OfficeWriter.data(format: format, pages: pages, compressPackage: false)
+            let compact = try OfficeWriter.data(format: format, pages: pages, compressPackage: true)
+            XCTAssertEqual(Array(stored[8..<10]), [0, 0])
+            XCTAssertEqual(Array(compact[8..<10]), [8, 0], "The first XML part must use standard ZIP DEFLATE.")
+            XCTAssertLessThan(compact.count, stored.count)
+        }
+    }
+
     @MainActor func testChangedSnapshotStaysUnpublishedAndDeletedDocumentFieldsAreExcluded() throws {
         let activeID = UUID()
         XCTAssertTrue(LibraryArchive.includesSetting("paperfolio.fields." + activeID.uuidString, for: [activeID]))

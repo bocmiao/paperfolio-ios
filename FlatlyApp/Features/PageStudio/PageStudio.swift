@@ -27,7 +27,8 @@ struct PageStudio: View {
     @State private var failure: String?
     @State private var notice: String?
     @State private var copyID: UUID?
-    @State private var sharing: ExportedFiles?
+    @AppStorage("exportPNGResolution") private var pngResolution: PNGExportResolution = .original
+    @State private var redactionResult: MeasuredExport?
     @State private var expandedPreview = false
     @State private var task: Task<Void, Never>?
     @State private var progress = 0
@@ -115,13 +116,7 @@ struct PageStudio: View {
                 }.presentationDetents([.large])
             }
         }
-        .sheet(item: $sharing) { files in
-            // AirDrop may still be reading a successful share after this sheet closes.
-            ShareSheet(items: files.urls) { completed in
-                if !completed { ScanProcessor.removeTemporaryExport(files.urls) }
-                sharing = nil
-            }
-        }
+        .modifier(ExportResultPresenter(result: $redactionResult))
         .alert("处理未完成", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
@@ -283,6 +278,12 @@ struct PageStudio: View {
         case .redact:
             Text("在图上拖框遮住证件号等信息。每张已标记的页面单独导出为 PNG。")
                 .font(.footnote).foregroundStyle(.secondary)
+            Picker("遮敏副本尺寸", selection: $pngResolution) {
+                Text("原尺寸").tag(PNGExportResolution.original)
+                Text("均衡").tag(PNGExportResolution.standard)
+                Text("小文件").tag(PNGExportResolution.compact)
+            }
+            .pickerStyle(.segmented)
             undoMark(page)
         }
     }
@@ -319,7 +320,7 @@ struct PageStudio: View {
                 Button {
                     start()
                 } label: {
-                    Label(mode == .redact ? "分享遮敏副本（\(markedPages) 页）" : "另存处理副本",
+                    Label(mode == .redact ? "生成遮敏副本（\(markedPages) 页）" : "另存处理副本",
                           systemImage: mode == .redact ? "square.and.arrow.up" : "doc.on.doc")
                         .frame(maxWidth: .infinity)
                 }
@@ -393,9 +394,15 @@ struct PageStudio: View {
             var prepared: [ScanProcessor.PreparedPage] = []
             do {
                 if op.mode == .redact {
-                    let urls = try await helper.writeRedactions(inputs, documentID: sourceID)
-                    guard !Task.isCancelled else { ScanProcessor.removeTemporaryExport(urls); return }
-                    sharing = ExportedFiles(urls: urls)
+                    let urls = try await helper.writeRedactions(inputs, documentID: sourceID, resolution: pngResolution)
+                    do {
+                        let files = try await MeasuredExport.measure(urls)
+                        try Task.checkCancellation()
+                        redactionResult = files
+                    } catch {
+                        ScanProcessor.removeTemporaryExport(urls)
+                        throw error
+                    }
                     return
                 }
                 for item in inputs {

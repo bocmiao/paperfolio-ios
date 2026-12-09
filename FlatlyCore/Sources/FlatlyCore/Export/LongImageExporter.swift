@@ -94,12 +94,18 @@ w > 0 && h > 0 else { throw ExportError.unreadable(pageNumber) }
         return try layout(width: width, pages: sizes)
     }
 
-    /// Output goes into a fresh export folder. Decode just the pixels needed for the current
-    /// strip, release that page, and stream the JPEG encoding to the destination file.
+    /// Keep the original 90% JPEG quality for existing callers.
+    public static func write(_ sources: [Source], width: Int, to url: URL,
+                             progress: @Sendable (Int) async -> Void) async throws -> Layout {
+        try await write(sources, width: width, compression: .low, to: url, progress: progress)
+    }
+
+    /// Decode only the pixels for the current strip and stream JPEG to a fresh export folder.
+    /// The selected quality affects the encoding, while the separately chosen width determines layout.
     #if hasAttribute(concurrent)
     @concurrent
     #endif
-    public static func write(_ sources: [Source], width: Int, to url: URL,
+    public static func write(_ sources: [Source], width: Int, compression: CompressionLevel, to url: URL,
                              progress: @Sendable (Int) async -> Void) async throws -> Layout {
         let layout = try await measure(sources, width: width)
         try Task.checkCancellation()
@@ -137,7 +143,7 @@ w > 0 && h > 0 else { throw ExportError.unreadable(pageNumber) }
         guard let combined = canvas.makeImage(),
               let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw ExportError.cannotWrite }
-        CGImageDestinationAddImage(destination, combined, [kCGImageDestinationLossyCompressionQuality: 0.90] as CFDictionary)
+        CGImageDestinationAddImage(destination, combined, [kCGImageDestinationLossyCompressionQuality: compression.jpegQuality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw ExportError.cannotWrite }
         try Task.checkCancellation()
         return layout

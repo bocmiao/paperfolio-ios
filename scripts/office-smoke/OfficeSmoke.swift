@@ -52,7 +52,18 @@ import Foundation
         let pages = [OfficePage(result: prose, imageAspectRatio: 0.706), OfficePage(result: form, imageAspectRatio: 1.3)]
         for format in OfficeFormat.allCases {
             let data = try OfficeWriter.data(format: format, pages: pages)
-            try data.write(to: output.appendingPathComponent("中文校对.\(format.rawValue)"), options: .atomic)
+            let name = "中文校对.\(format.rawValue)"
+            try data.write(to: output.appendingPathComponent(name), options: .atomic)
+            if format == .csv || format == .txt {
+                let wrapped = try OfficeArchive.wrapping(data, fileName: name)
+                try wrapped.write(to: output.appendingPathComponent(name + ".zip"))
+            } else {
+                let stored = try OfficeWriter.data(format: format, pages: pages, compressPackage: false)
+                try stored.write(to: output.appendingPathComponent("原尺寸-" + name))
+                #if canImport(zlib)
+                precondition(data.count < stored.count)
+                #endif
+            }
         }
         let legacy = try JSONDecoder().decode(OCRResult.self, from: Data(#"{"lines":[]}"#.utf8))
         precondition(legacy.lines.isEmpty && legacy.tableOverride == nil)

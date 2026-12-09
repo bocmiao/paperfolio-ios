@@ -21,8 +21,7 @@ struct PDFDeskView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var title = "合并文稿"
-    @State private var exportURL: URL?
-    @State private var showSave = false
+    @State private var resultFiles: MeasuredExport?
     @State private var session = UUID()
 
     private var directory: URL {
@@ -88,12 +87,7 @@ struct PDFDeskView: View {
             }
             message = problems.joined(separator: "\n")
         }
-        .sheet(isPresented: $showSave) {
-            if let exportURL { DocumentExportPicker(urls: [exportURL]) { saved in
-                showSave = false
-                if saved { message = "文件已保存。" }
-            } }
-        }
+        .modifier(ExportResultPresenter(result: $resultFiles))
         .interactiveDismissDisabled(busy)
     }
 
@@ -106,15 +100,23 @@ struct PDFDeskView: View {
         busy = true
         defer { busy = false }
         let inputs = sources.map { PDFBinding.Source(url: $0.pastedURL, pages: $0.range, rotation: $0.rotation, password: $0.unlockKey) }
-        let base = directory
         let name = title
         do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                try PDFBinding.write(inputs: inputs, title: name, into: base)
-            }.value
-            exportURL = result.url
-            message = "\(result.pages) 页 · " + ByteCountFormatter.string(fromByteCount: result.bytes, countStyle: .file)
-            showSave = true
+            let outputFolder = try ScanProcessor.makeExportDirectory(for: session)
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try PDFBinding.write(inputs: inputs, title: name, into: outputFolder)
+                }.value
+                let file = outputFolder.appendingPathComponent(result.url.lastPathComponent)
+                try FileManager.default.moveItem(at: result.url, to: file)
+                let files = try await MeasuredExport.measure([file])
+                try Task.checkCancellation()
+                resultFiles = files
+                message = "\(result.pages) 页 · " + MeasuredExport.sizeLabel(files.totalBytes)
+            } catch {
+                try? FileManager.default.removeItem(at: outputFolder)
+                throw error
+            }
         } catch { message = error.localizedDescription }
     }
 }

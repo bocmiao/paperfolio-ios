@@ -243,6 +243,28 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["材料交付"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testMarkupExportShowsFinalByteSizeBeforeOpeningFiles() {
+        let app = launch(samples: true)
+        firstSampleCard(in: app).tap()
+        app.buttons["document.moreMenu"].tap()
+        app.buttons["PDF 批注"].tap()
+        let export = app.buttons["markup.export"]
+        let enabled = NSPredicate(format: "exists == true AND enabled == true")
+        let opened = XCTNSPredicateExpectation(predicate: enabled, object: export)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 30), .completed)
+        export.tap()
+        let selector = app.segmentedControls["markup.compression"]
+        XCTAssertTrue(selector.waitForExistence(timeout: 10))
+        selector.buttons["屏幕优化"].tap()
+        let save = app.buttons["markup.saveFile"]
+        let ready = XCTNSPredicateExpectation(predicate: enabled, object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed)
+        let size = app.descendants(matching: .any).matching(identifier: "markup.resultBytes").firstMatch
+        XCTAssertTrue(size.exists)
+        XCTAssertGreaterThan(Int(size.value as? String ?? "") ?? 0, 0)
+        capture(app, name: "21-批注PDF压缩与实测大小")
+    }
+
     @MainActor func testChineseCameraCaptureModeAndFirstPage() {
         let app = launch(samples: true, arguments: ["-reviewEdgesAfterScan", "NO", "-FLATLY_TEST_SLOW_SHUTTER"])
         _ = firstSampleCard(in: app)

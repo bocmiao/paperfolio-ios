@@ -5,7 +5,7 @@ Usage: python verify.py OUTPUT_DIR (requires python-docx, openpyxl, python-pptx)
 import csv
 import sys
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from xml.etree import ElementTree
 from docx import Document
 from openpyxl import load_workbook
@@ -13,10 +13,22 @@ from pptx import Presentation
 
 root = Path(sys.argv[1])
 for ext in ("docx", "xlsx", "pptx"):
-    with ZipFile(root / f"中文校对.{ext}") as archive:
-        assert archive.testzip() is None
+    name = f"中文校对.{ext}"
+    with ZipFile(root / name) as archive, ZipFile(root / ("原尺寸-" + name)) as stored:
+        assert archive.testzip() is None and stored.testzip() is None
+        assert stored.namelist() == archive.namelist()
+        assert all(entry.compress_type == ZIP_STORED for entry in stored.infolist())
+        if "--require-deflate" in sys.argv:
+            assert any(entry.compress_type == ZIP_DEFLATED for entry in archive.infolist())
         for filename in archive.namelist():
-            ElementTree.fromstring(archive.read(filename))
+            xml = archive.read(filename)
+            assert stored.read(filename) == xml
+            ElementTree.fromstring(xml)
+for ext in ("csv", "txt"):
+    name = f"中文校对.{ext}"
+    with ZipFile(root / (name + ".zip")) as archive:
+        assert archive.testzip() is None and archive.namelist() == [name]
+        assert archive.read(name) == (root / name).read_bytes()
 document = Document(root / "中文校对.docx")
 texts = [p.text for p in document.paragraphs]
 assert "申请人已核对本合同中的全部交付事项与履行日期。" in texts

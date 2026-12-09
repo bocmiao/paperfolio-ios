@@ -6,20 +6,15 @@ struct LongImageDesk: View {
     @Environment(AppServices.self) private var services
     @State private var range = ""
     @State private var width = 1080
+    @State private var compression: CompressionLevel = .low
     @State private var estimate: Estimate?
     @State private var problem = ""
     @State private var notice = ""
     @State private var completed = 0
     @State private var task: Task<Void, Never>?
     @State private var token: UUID?
-    @State private var handoff: Handoff?
+    @State private var result: MeasuredExport?
 
-    private enum Destination { case files, share }
-    private struct Handoff: Identifiable {
-        let id = UUID()
-        let url: URL
-        let destination: Destination
-    }
     private struct Options: Equatable {
         let ids: [UUID]
         let versions: [Int]
@@ -53,6 +48,12 @@ struct LongImageDesk: View {
                     ForEach([720, 1080, 1440], id: \.self) { value in Text("\(String(value)) px").tag(value) }
                 }
                 .accessibilityIdentifier("longImage.width")
+                Picker("JPG 压缩质量", selection: $compression) {
+                    ForEach(CompressionLevel.allCases, id: \.self) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                }
+                .accessibilityIdentifier("longImage.compression")
             } header: { Text("输出设置") } footer: {
                 Text("留空按文稿顺序拼接全部页面。输入 3,1–2 可先放第 3 页，再放第 1、2 页。")
             }
@@ -68,10 +69,8 @@ struct LongImageDesk: View {
                         Text("已拼接 \(completed)/\(current.sources.count) 页").font(.subheadline)
                         Button("取消生成") { cancel() }.accessibilityIdentifier("longImage.cancel")
                     } else {
-                        Button { generate(.files) } label: { Label("保存到文件", systemImage: "folder") }
-                            .accessibilityIdentifier("longImage.save")
-                        Button { generate(.share) } label: { Label("分享长图", systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("longImage.share")
+                        Button(action: generate) { Label("生成并预览长图", systemImage: "rectangle.portrait") }
+                            .accessibilityIdentifier("longImage.generate")
                     }
                 } else if !problem.isEmpty {
                     Text(verbatim: problem).foregroundStyle(.secondary)
@@ -106,29 +105,17 @@ struct LongImageDesk: View {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
         }
-        .sheet(item: $handoff) { item in
-            switch item.destination {
-            case .files:
-                DocumentExportPicker(urls: [item.url]) { saved in
-                    handoff = nil
-                    if saved { notice = "已保存 " + item.url.lastPathComponent }
-                }
-                .onDisappear { ScanProcessor.removeTemporaryExport([item.url]) }
-            case .share:
-                ShareSheet(items: [item.url]) { shared in
-                    // A successful AirDrop may continue reading after the sheet closes. The app
-                    // retires its per-document export directory on deletion and on next launch.
-                    if !shared { ScanProcessor.removeTemporaryExport([item.url]) }
-                    handoff = nil
-                }
-            }
+        .modifier(ExportResultPresenter(result: $result))
+        .onChange(of: options) {
+            if task != nil { cancel() }
+            result = nil
         }
-        .onChange(of: options) { if task != nil { cancel() } }
         .onDisappear { cancel() }
     }
 
-    private func generate(_ destination: Destination) {
+    private func generate() {
         guard task == nil, let current else { return }
+        let quality = compression
         let documentID = document.id
         let name = DocumentNaming.fileName(for: document.title, suffix: " - 长图", pathExtension: "jpg")
         let job = UUID()
@@ -145,12 +132,13 @@ struct LongImageDesk: View {
                 let directory = try ScanProcessor.makeExportDirectory(for: documentID)
                 let url = directory.appendingPathComponent(name)
                 output = url
-                _ = try await LongImageExporter.write(current.sources, width: current.options.width, to: url) { count in
+                _ = try await LongImageExporter.write(current.sources, width: current.options.width, compression: quality, to: url) { count in
                     await MainActor.run { if token == job { completed = count } }
                 }
+                let measured = try await MeasuredExport.measure([url])
                 try Task.checkCancellation()
-                guard token == job, current.options == options else { throw CancellationError() }
-                handoff = Handoff(url: url, destination: destination)
+                guard token == job, current.options == options, quality == compression else { throw CancellationError() }
+                result = measured
             } catch {
                 if let output { ScanProcessor.removeTemporaryExport([output]) }
                 if token == job && !Task.isCancelled { notice = error.localizedDescription }

@@ -12,7 +12,7 @@ extension OfficeWriter {
     <p:clrMap accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" bg1="lt1" bg2="lt2" folHlink="folHlink" hlink="hlink" tx1="dk1" tx2="dk2"/>
     """
 
-    static func presentation(_ pages: [OfficePage]) throws -> Data {
+    static func presentation(_ pages: [OfficePage], compress: Bool) throws -> Data {
         let width = 9_144_000.0
         let ratio = pages.first?.imageAspectRatio ?? 1
         let height = width / min(3, max(0.3, ratio.isFinite ? ratio : 1))
@@ -59,7 +59,7 @@ extension OfficeWriter {
         let xml = "<p:presentation \(slideNS)><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>\(ids)</p:sldIdLst><p:sldSz cx=\"\(Int(width))\" cy=\"\(Int(height))\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>"
         parts.append(("ppt/presentation.xml", "presentationml.presentation.main", xml))
         links.append(("ppt/_rels/presentation.xml.rels", rels(pr)))
-        return try package("ppt/presentation.xml", parts: parts, links: links)
+        return try package("ppt/presentation.xml", parts: parts, links: links, compress: compress)
     }
 
     private static var officeTheme: String {

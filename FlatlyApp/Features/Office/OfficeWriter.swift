@@ -6,7 +6,7 @@ enum OfficeWriter {
     static let sheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     static let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
-    static func data(format: OfficeFormat, pages: [OfficePage]) throws -> Data {
+    static func data(format: OfficeFormat, pages: [OfficePage], compressPackage: Bool = true) throws -> Data {
         guard !pages.isEmpty else { throw OfficeWriteError.noPages }
         switch format {
         case .txt:
@@ -20,9 +20,9 @@ enum OfficeWriter {
                 }
             }
             return Data(("\u{FEFF}" + records.joined(separator: "\r\n") + "\r\n").utf8)
-        case .docx: return try document(pages)
-        case .xlsx: return try workbook(pages)
-        case .pptx: return try presentation(pages)
+        case .docx: return try document(pages, compress: compressPackage)
+        case .xlsx: return try workbook(pages, compress: compressPackage)
+        case .pptx: return try presentation(pages, compress: compressPackage)
         }
     }
 
@@ -53,8 +53,9 @@ enum OfficeWriter {
         return "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\(rows)</Relationships>"
     }
 
-    static func package(_ main: String, parts: [(path: String, type: String, xml: String)], links: [(String, String)] = []) throws -> Data {
-        var zip = OfficeArchive()
+    static func package(_ main: String, parts: [(path: String, type: String, xml: String)], links: [(String, String)] = [],
+                        compress: Bool) throws -> Data {
+        var zip = OfficeArchive(compress: compress)
         let overrides = parts.map {
             "<Override PartName=\"/\($0.path)\" ContentType=\"application/vnd.openxmlformats-officedocument.\($0.type)+xml\"/>"
         }.joined()
@@ -67,7 +68,7 @@ enum OfficeWriter {
         return try zip.finish()
     }
 
-    private static func document(_ pages: [OfficePage]) throws -> Data {
+    private static func document(_ pages: [OfficePage], compress: Bool) throws -> Data {
         let paragraphs = pages.enumerated().map { index, page in
             let pageBreak = index == 0 ? "" : "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
             let body = page.result.readableText.components(separatedBy: "\n").map { paragraph in
@@ -76,10 +77,10 @@ enum OfficeWriter {
             return pageBreak + body
         }.joined()
         let xml = "<w:document xmlns:w=\"\(word)\"><w:body>\(paragraphs)<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:right=\"1134\"/></w:sectPr></w:body></w:document>"
-        return try package("word/document.xml", parts: [("word/document.xml", "wordprocessingml.document.main", xml)])
+        return try package("word/document.xml", parts: [("word/document.xml", "wordprocessingml.document.main", xml)], compress: compress)
     }
 
-    private static func workbook(_ pages: [OfficePage]) throws -> Data {
+    private static func workbook(_ pages: [OfficePage], compress: Bool) throws -> Data {
         var parts: [(String, String, String)] = []
         var relationships: [(String, String)] = []
         var names = ""
@@ -105,7 +106,7 @@ enum OfficeWriter {
         }
         let xml = "<workbook xmlns=\"\(sheet)\" xmlns:r=\"\(relationship)\"><sheets>\(names)</sheets></workbook>"
         parts.append(("xl/workbook.xml", "spreadsheetml.sheet.main", xml))
-        return try package("xl/workbook.xml", parts: parts, links: [("xl/_rels/workbook.xml.rels", rels(relationships))])
+        return try package("xl/workbook.xml", parts: parts, links: [("xl/_rels/workbook.xml.rels", rels(relationships))], compress: compress)
     }
 
     static func columnName(_ index: Int) -> String {
