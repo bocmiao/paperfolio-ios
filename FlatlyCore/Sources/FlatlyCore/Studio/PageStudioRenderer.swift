@@ -6,6 +6,22 @@ import UniformTypeIdentifiers
 public struct PageStudioRenderer: Sendable {
     public init() {}
 
+    /// A spread has two independent baseline fields. Join only for the on-screen
+    /// preview; exported leaves are processed independently in reading order.
+    public func automaticallyFlatten(_ image: CGImage, seam: Double?) throws -> CGImage {
+        let engine = BookPageFlattener()
+        guard let seam else { return try engine.flatten(image) }
+        let halves = try split(image, seam: seam, rightFirst: false)
+        let left = try engine.flatten(halves[0])
+        let right = try engine.flatten(halves[1])
+        if left === halves[0] && right === halves[1] { return image }
+        let ctx = try rgbContext(width: image.width, height: image.height)
+        ctx.draw(left, in: CGRect(x: 0, y: 0, width: left.width, height: image.height))
+        ctx.draw(right, in: CGRect(x: left.width, y: 0, width: right.width, height: image.height))
+        guard let preview = ctx.makeImage() else { throw FlatlyCoreError.processingFailed("无法预览书页") }
+        return preview
+    }
+
     public func gutterSuggestion(_ image: CGImage) throws -> Double? {
         let thumb = try ImageTransforms().resized(image, maxDimension: 480)
         let input = try rgbContext(width: thumb.width, height: thumb.height)

@@ -12,6 +12,7 @@ struct PageStudio: View {
     @State private var seams: [UUID: Double] = [:]
     @State private var rightFirst = false
     @State private var curvature = BookCurvature.flat
+    @State private var automaticCurve = true
     @State private var wholePages: Set<UUID> = []
     @State private var gutterNotes: [UUID: String] = [:]
     @State private var ink: WorksheetInk = .redAndBlue
@@ -43,20 +44,23 @@ struct PageStudio: View {
         let comparison: StudioComparison
         let seam: Double
         let curvature: BookCurvature
+        let automaticCurve: Bool
         let whole: Bool
     }
 
     private var pages: [ScanPage] { document.orderedPages }
     private var page: ScanPage? { pages.indices.contains(pageIndex) ? pages[pageIndex] : pages.first }
     private var operation: StudioOperation {
-        .init(mode: mode, ink: ink, rotation: rotation, rightFirst: rightFirst, curvature: curvature)
+        .init(mode: mode, ink: ink, rotation: rotation, rightFirst: rightFirst,
+              curvature: automaticCurve ? .flat : curvature, automaticCurve: automaticCurve)
     }
     private var previewKey: PreviewKey {
-        let warping = comparison == .result && mode == .book && curvature != .flat
+        let warping = comparison == .result && mode == .book && (automaticCurve || curvature != .flat)
         return .init(pageID: page?.id, generation: page.map { cache.generation(for: $0.id) } ?? 0,
               mode: mode, rotation: rotation, ink: ink, comparison: comparison,
               seam: warping ? (page.flatMap { seams[$0.id] } ?? 0.5) : 0.5,
-              curvature: mode == .book ? curvature : .flat,
+              curvature: mode == .book && !automaticCurve ? curvature : .flat,
+              automaticCurve: mode == .book && automaticCurve,
               whole: mode == .book && (page.map { wholePages.contains($0.id) } ?? false))
     }
     private var busy: Bool { task != nil }
@@ -223,6 +227,12 @@ struct PageStudio: View {
     private func controls(_ page: ScanPage) -> some View {
         switch mode {
         case .book:
+            Toggle("自动展平书页", isOn: $automaticCurve)
+                .accessibilityIdentifier("studio.automaticCurve")
+            if automaticCurve {
+                Text("按字行弯曲程度逐页校正，未检测到弯曲时保留原样。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle("封面或单页，整页保留", isOn: Binding(
                 get: { wholePages.contains(page.id) },
                 set: { keep in
@@ -256,7 +266,7 @@ struct PageStudio: View {
                     }
                 }
                 if let note = gutterNotes[page.id] { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                BookCurveControls(curvature: $curvature)
+                if !automaticCurve { BookCurveControls(curvature: $curvature) }
                 Toggle("从右页开始阅读", isOn: $rightFirst)
             }
         case .rotate:
@@ -348,7 +358,7 @@ struct PageStudio: View {
             if let existing = comparisonImages[key] {
                 result = existing
             } else {
-                if key.mode == .book && key.curvature != .flat && key.comparison == .result {
+                if key.mode == .book && (key.automaticCurve || key.curvature != .flat) && key.comparison == .result {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 result = try await StudioPageService(processor: services.processor)

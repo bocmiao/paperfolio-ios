@@ -3,10 +3,10 @@ import CoreGraphics
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-/// Applies a `ScanFilter` to a page image using Core Image built-in filters only.
+/// Applies a `ScanFilter` using Core Image and a text-scale monochrome pass.
 ///
-/// All arithmetic happens in Core Image's default (linear sRGB) working space; outputs are 8-bit
-/// RGBA `CGImage`s with the same pixel size as the input.
+/// The illumination estimate uses linear light. Fine strokes are resolved in display gray.
+/// Outputs are 8-bit RGBA `CGImage`s with the same pixel size as the input.
 public struct FilterEngine: Sendable {
     public init() {}
 
@@ -70,7 +70,8 @@ public struct FilterEngine: Sendable {
         return try output(of: controls, extent: toned.extent)
     }
 
-    /// Shadow removal + global threshold on the illumination-normalised page.
+    /// Keep solid ink and reverse print from the paper-relative threshold, then
+    /// recover weak strokes from the original luminance before any clipping.
     func blackAndWhite(
         _ image: CGImage,
         contrast: Float = Self.blackAndWhiteContrast,
@@ -105,7 +106,20 @@ public struct FilterEngine: Sendable {
         let threshold = CIFilter.colorThreshold()
         threshold.inputImage = boosted
         threshold.threshold = thresholdLevel
-        return try output(of: threshold, extent: extent)
+        let coarse = try output(of: threshold, extent: extent)
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2) else { return coarse }
+        let width = image.width, height = image.height
+        func plane(_ source: CIImage) -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: width * height)
+            bytes.withUnsafeMutableBytes { buffer in
+                CIContextProvider.shared.render(source, toBitmap: buffer.baseAddress!, rowBytes: width,
+                                                bounds: extent, format: .L8, colorSpace: space)
+            }
+            return bytes
+        }
+        var mask = plane(coarse)
+        try StrokeBinarizer.apply(luma: plane(gray), mask: &mask, width: width, height: height)
+        return CIImage(bitmapData: Data(mask), bytesPerRow: width, size: extent.size, format: .L8, colorSpace: space)
     }
 
     // MARK: - Helpers

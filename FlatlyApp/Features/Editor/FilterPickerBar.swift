@@ -265,6 +265,7 @@ struct PageAdjustmentSheet: View {
     private var originalColour: PageRenderRecipe {
         var original = draft
         original.filter = .original
+        original.flattenBook = false
         original.adjustments = .none
         return original
     }
@@ -471,6 +472,18 @@ struct PageAdjustmentSheet: View {
                 }
                 .accessibilityAddTraits(draft.filter == .color ? .isSelected : [])
                 .accessibilityIdentifier("adjustment.enhance")
+                Spacer()
+                Button {
+                    draft.flattenBook.toggle()
+                    compareOriginal = false
+                } label: {
+                    Label("书页展平", systemImage: draft.flattenBook ? "checkmark.circle.fill" : "book")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .accessibilityHint("根据弯曲字行自动校正，未检测到时保留原页。")
+                .accessibilityAddTraits(draft.flattenBook ? .isSelected : [])
+                .accessibilityIdentifier("adjustment.book")
                 Spacer()
                 Button("恢复原彩") {
                     draft = originalColour

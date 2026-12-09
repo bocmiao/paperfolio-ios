@@ -719,6 +719,70 @@
         }
       }
     },
+    "书页展平": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dewarp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书页展平"
+          }
+        }
+      }
+    },
+    "自动展平书页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-flatten book pages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动展平书页"
+          }
+        }
+      }
+    },
+    "根据弯曲字行自动校正，未检测到时保留原页。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Straightens curved text lines and leaves flat pages unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根据弯曲字行自动校正，未检测到时保留原页。"
+          }
+        }
+      }
+    },
+    "按字行弯曲程度逐页校正，未检测到弯曲时保留原样。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each page is corrected independently. Pages without detectable curvature are left unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按字行弯曲程度逐页校正，未检测到弯曲时保留原样。"
+          }
+        }
+      }
+    },
     "智能增强": {
       "localizations": {
         "en": {

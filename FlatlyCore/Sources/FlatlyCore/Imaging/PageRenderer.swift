@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// Original → crop → filter → manual adjustments → rotate → signature.
+/// Original → crop → straighten book page → filter → manual adjustments → rotate → signature.
 public struct PageRenderer: Sendable {
     public init() {}
 
@@ -10,6 +10,9 @@ public struct PageRenderer: Sendable {
         var image = original
         if let cropRect = recipe.cropRect, !Self.isFullRect(cropRect) {
             image = try ImageTransforms().crop(image, to: cropRect)
+        }
+        if recipe.flattenBook {
+            image = try BookPageFlattener().flatten(image)
         }
         var settings = recipe.adjustments
         if recipe.filter == .original, settings.shadows == .strong {

@@ -104,8 +104,53 @@ struct PaperBackgroundEstimator: Sendable {
             bitmapData: data, bytesPerRow: gw * 4 * MemoryLayout<Float>.size,
             size: CGSize(width: gw, height: gh), format: .RGBAf, colorSpace: nil
         )
-        return grid.samplingLinear().clampedToExtent()
+        let coarse = grid.samplingLinear().clampedToExtent()
             .transformed(by: CGAffineTransform(scaleX: extent.width / CGFloat(gw), y: extent.height / CGFloat(gh)))
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+            .cropped(to: extent)
+        guard min(extent.width, extent.height) >= 160, longest >= 400 else { return coarse }
+        return try refineLightField(image, coarse: coarse)
+    }
+
+    /// The coarse estimate is reliable for paper colour and large regions of ink,
+    /// but each cell can span several strokes. Resolve penumbras and fold valleys
+    /// on a second grid before dividing. Never sample the foreground as a gain map.
+    private func refineLightField(_ image: CIImage, coarse: CIImage) throws -> CIImage {
+        let extent = image.extent
+        let scale = min(1, 1000 / max(extent.width, extent.height))
+        let w = max(1, Int((extent.width * scale).rounded()))
+        let h = max(1, Int((extent.height * scale).rounded()))
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        func sample(_ input: CIImage) -> CIImage {
+            input.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+                .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / extent.width, y: CGFloat(h) / extent.height),
+                             highQualityDownsample: true)
+                .cropped(to: rect)
+        }
+        func buffer(_ field: CIImage) -> [Float] {
+            var result = [Float](repeating: 0, count: w * h * 4)
+            result.withUnsafeMutableBytes { bytes in
+                CIContextProvider.shared.render(field, toBitmap: bytes.baseAddress!,
+                    rowBytes: w * 4 * MemoryLayout<Float>.size, bounds: rect, format: .RGBAf, colorSpace: nil)
+            }
+            return result
+        }
+        let radius = max(Float(2), Float(max(w, h)) * 0.0036)
+        let expansion = CIFilter.morphologyMaximum()
+        expansion.inputImage = sample(image).clampedToExtent()
+        expansion.radius = radius
+        guard let expanded = expansion.outputImage else { return coarse }
+        let erosion = CIFilter.morphologyMinimum()
+        erosion.inputImage = expanded.cropped(to: rect).clampedToExtent()
+        erosion.radius = radius
+        guard let detail = erosion.outputImage else { return coarse }
+        var base = buffer(sample(coarse))
+        try PaperLightField.refine(&base, detail: buffer(detail.cropped(to: rect)), width: w, height: h)
+        let raw = base.withUnsafeBufferPointer { Data(buffer: $0) }
+        let refined = CIImage(bitmapData: raw, bytesPerRow: w * 4 * MemoryLayout<Float>.size,
+                              size: rect.size, format: .RGBAf, colorSpace: nil)
+        return refined.samplingLinear().clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: extent.width / CGFloat(w), y: extent.height / CGFloat(h)))
             .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
             .cropped(to: extent)
     }

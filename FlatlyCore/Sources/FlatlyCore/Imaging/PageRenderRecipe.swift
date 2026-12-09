@@ -2,21 +2,23 @@ import Foundation
 import CoreGraphics
 
 /// Everything needed to turn a page's stored *original* image into its displayed/exported image.
-/// Rendering order: crop, filter, manual image adjustments, rotate, signature.
+/// Rendering order: crop, optional page flattening, filter, manual adjustments, rotation, signature.
 public struct PageRenderRecipe: Sendable, Hashable, Codable {
     /// Normalised crop rectangle with **top-left** origin, relative to the original. `nil` = no crop.
     public var cropRect: CGRect?
     public var filter: ScanFilter
     public var adjustments: PageAdjustments
+    public var flattenBook: Bool
     public var captureQuality: ScanQuality?
     public var rotation: Rotation
     /// Signature composited last, so its frame is relative to the rotated, cropped image.
     public var signature: SignaturePlacement?
 
-    public init(cropRect: CGRect? = nil, filter: ScanFilter = .original, rotation: Rotation = .none, signature: SignaturePlacement? = nil, adjustments: PageAdjustments = .none, captureQuality: ScanQuality? = nil) {
+    public init(cropRect: CGRect? = nil, filter: ScanFilter = .original, rotation: Rotation = .none, signature: SignaturePlacement? = nil, adjustments: PageAdjustments = .none, captureQuality: ScanQuality? = nil, flattenBook: Bool = false) {
         self.cropRect = cropRect
         self.filter = filter
         self.adjustments = adjustments
+        self.flattenBook = flattenBook
         self.captureQuality = captureQuality
         self.rotation = rotation
         self.signature = signature
@@ -31,6 +33,7 @@ public struct PageRenderRecipe: Sendable, Hashable, Codable {
                   rotation: try fields.decode(Rotation.self, forKey: .rotation),
                   signature: try fields.decodeIfPresent(SignaturePlacement.self, forKey: .signature),
                   adjustments: try fields.decodeIfPresent(PageAdjustments.self, forKey: .adjustments) ?? .none,
-                  captureQuality: try fields.decodeIfPresent(ScanQuality.self, forKey: .captureQuality))
+                  captureQuality: try fields.decodeIfPresent(ScanQuality.self, forKey: .captureQuality),
+                  flattenBook: try fields.decodeIfPresent(Bool.self, forKey: .flattenBook) ?? false)
     }
 }

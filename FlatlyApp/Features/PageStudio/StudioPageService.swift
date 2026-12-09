@@ -47,6 +47,7 @@ struct StudioOperation: Sendable {
     let rotation: Rotation
     let rightFirst: Bool
     let curvature: BookCurvature
+    var automaticCurve = false
 }
 
 struct StudioPageService: Sendable {
@@ -87,6 +88,9 @@ struct StudioPageService: Sendable {
         case .rotate:
             return StudioPreview(image: try ImageTransforms().rotate(image, by: operation.rotation))
         case .book:
+            if operation.automaticCurve {
+                return StudioPreview(image: try PageStudioRenderer().automaticallyFlatten(image, seam: page.keepWhole ? nil : page.seam))
+            }
             if page.keepWhole { return StudioPreview(image: image) }
             return StudioPreview(image: try PageStudioRenderer().flattenSpread(image, seam: page.seam, curvature: operation.curvature))
         case .redact:
@@ -101,7 +105,10 @@ struct StudioPageService: Sendable {
         let images: [CGImage]
         switch operation.mode {
         case .book:
-            if page.keepWhole {
+            if operation.automaticCurve {
+                let leaves = page.keepWhole ? [image] : try renderer.split(image, seam: page.seam, rightFirst: operation.rightFirst)
+                images = try leaves.map { try BookPageFlattener().flatten($0) }
+            } else if page.keepWhole {
                 images = [image]
             } else {
                 let flat = try renderer.flattenSpread(image, seam: page.seam, curvature: operation.curvature)
