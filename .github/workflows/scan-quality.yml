@@ -2,6 +2,15 @@ name: Measure scan quality
 on:
   workflow_dispatch:
     inputs:
+      collection:
+        description: Photo collection and evaluation protocol
+        type: choice
+        options: [photos, chinese, holdout]
+        default: photos
+      build3:
+        description: Measure the TestFlight build 3 pipeline instead of HEAD
+        type: boolean
+        default: false
       reference:
         description: Measure the original TestFlight build 2 engine
         type: boolean
@@ -21,32 +30,48 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v4
+        if: inputs.build3
+        with:
+          ref: 075dab21139d0797298d8e5cb577652fce277a99
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
         if: inputs.reference
         with:
           ref: 30743f163e7ec88d61bd700d3cd9095916c6e78b
           path: reference
           persist-credentials: false
       - name: Verify the public photo set
+        env:
+          COLLECTION: ${{ inputs.collection }}
         run: |
           set -euo pipefail
+          [[ "$COLLECTION" =~ ^(photos|chinese|holdout)$ ]]
           mkdir -p "$RUNNER_TEMP/photos"
           while IFS=$'\t' read -r name digest url; do
             file="$RUNNER_TEMP/photos/$name.jpg"
             curl -fLsS --max-time 60 --retry 3 --user-agent 'PaperfolioBenchmark/1.0 (https://github.com/bocmiao/paperfolio-ios)' "$url" -o "$file"
             echo "$digest  $file" | shasum -a 256 -c -
-          done < scripts/scan-benchmark/photos.tsv
+          done < "scripts/scan-benchmark/$COLLECTION.tsv"
       - name: Process and reopen each export on Apple frameworks
         env:
           REFERENCE_BUILD: ${{ inputs.reference }}
+          BUILD3: ${{ inputs.build3 }}
         run: |
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
           xcodebuild -version
           flags=(-c release --package-path scripts/scan-benchmark)
-          if [[ "$REFERENCE_BUILD" == true ]]; then
+          if [[ "$BUILD3" == true ]]; then
+            cp -R scripts/scan-benchmark/. baseline/scripts/scan-benchmark/
+            cd baseline
+            flags+=(-Xswiftc -DBUILD_THREE)
+          elif [[ "$REFERENCE_BUILD" == true ]]; then
             cp -R scripts/scan-benchmark reference/scripts/
             cd reference
             flags+=(-Xswiftc -DREFERENCE_BUILD)
+          elif [[ -f FlatlyCore/Sources/FlatlyCore/Imaging/BookPageFlattener.swift ]]; then
+            flags+=(-Xswiftc -DMEASURE_GEOMETRY)
           fi
           swift run "${flags[@]}" ScanBenchmark "$RUNNER_TEMP/photos" "$RUNNER_TEMP/results"
       - name: Seal the comparison files

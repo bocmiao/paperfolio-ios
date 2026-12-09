@@ -21,7 +21,8 @@ func measure(_ photo: URL, results: URL) throws {
     let preview = try codec.decode(data, maxDimension: 2000)
     let detection = try DocumentDetector().detect(in: preview)
     // Shadow close-ups already fill the frame and don't show four paper corners.
-    let quad = name.hasPrefix("shade") ? Quadrilateral.fullFrame : detection.quad
+    let full = name.hasPrefix("shade") || name.hasPrefix("cn")
+    let quad = full ? Quadrilateral.fullFrame : detection.quad
     let quality = ScanQuality.standard
     let source = try codec.decode(data, maxDimension: quality.sourceDecodeLimit(pageArea: Double(quad.area)))
     let corrected: CGImage
@@ -31,18 +32,31 @@ func measure(_ photo: URL, results: URL) throws {
         corrected = try PerspectiveCorrector().correct(source, to: quad, focalLength35mm: codec.focalLength35mm(of: data),
                                                        maxDimension: quality.maxPixelDimension)
     }
-    let original = try codec.jpegData(corrected, quality: 0.92)
+    let upright = name.hasPrefix("cnTurn") ? try ImageTransforms().rotate(corrected, by: .threeQuarters) : corrected
+    let original = try codec.jpegData(upright, quality: 0.92)
     try original.write(to: folder.appendingPathComponent("crop.jpg"))
     let metadata: [String: Any] = [
         "method": detection.source.rawValue, "confidence": detection.confidence,
         "corners": detection.quad.flippedVertically().corners.map { [$0.x, $0.y] },
-        "fullFrameInput": name.hasPrefix("shade"), "width": corrected.width, "height": corrected.height,
+        "fullFrameInput": full, "width": upright.width, "height": upright.height,
         "sourceBytes": data.count
     ]
     try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
         .write(to: folder.appendingPathComponent("scan.json"))
     // Selecting a filter in the editor reloads the stored corrected original.
     let edited = try codec.decode(original)
+    #if MEASURE_GEOMETRY
+    if full || name == "book2" || name.hasPrefix("page") {
+        let flat = try BookPageFlattener().flatten(edited)
+        let changed = !(edited === flat)
+        try Data((changed ? "applied" : "unchanged").utf8).write(to: folder.appendingPathComponent("geometry.txt"))
+        if changed {
+            try codec.jpegData(flat, quality: 0.92).write(to: folder.appendingPathComponent("flat.jpg"))
+            let combined = try PageRenderer().render(edited, recipe: .init(filter: .color, captureQuality: quality, flattenBook: true))
+            try codec.jpegData(combined, quality: 0.90).write(to: folder.appendingPathComponent("flat-color.jpg"))
+        }
+    }
+    #endif
     // Separate controls on the same corrected pixels for visual inspection.
     if name.hasPrefix("shade") || name == "page00411" || name == "invoice_02" {
         let controls: [(String, WritableKeyPath<PageAdjustments, AdjustmentStrength>)] = [
@@ -63,7 +77,7 @@ func measure(_ photo: URL, results: URL) throws {
         #else
         let stored = try codec.processedData(raster, recipe: recipe)
         #endif
-        let levels: [CompressionLevel] = filter == .color ? [.low, .medium, .high] : [.medium]
+        let levels: [CompressionLevel] = filter == .color && !name.hasPrefix("cn") ? [.low, .medium, .high] : [.medium]
         for level in levels {
             let stem = filter.rawValue + "-" + level.rawValue
             #if REFERENCE_BUILD
