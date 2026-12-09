@@ -44,13 +44,20 @@ struct SettingsView: View {
 
     // MARK: Sections
 
-    /// First, so the promise is visible without scrolling.
     private var privacySection: some View {
         Section {
-            Label("Everything is processed on your device. Offscan never connects to the internet.", systemImage: "lock.shield")
+            Label("扫描、图像增强和文字识别在设备上完成。", systemImage: "lock.shield")
+            NavigationLink {
+                LibraryArchiveView()
+            } label: {
+                Label("备份与恢复", systemImage: "icloud")
+            }
+            .accessibilityIdentifier("settings.backup")
             Label("No ads, no subscriptions.", systemImage: "heart")
         } header: {
             Text("Privacy")
+        } footer: {
+            Text("启用 iCloud 备份后，原图、编辑结果和已有文字等资料会保存到你的 iCloud。仅在你主动操作时连接 WebDAV 或 Paperless-ngx。")
         }
     }
 
@@ -118,10 +125,11 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent("文字提取", value: "按需手动提取")
+            LabeledContent("文字提取", value: String(localized: "按需手动提取"))
                 .accessibilityHint("拍摄、导入和导出图片 PDF 都不会启动文字提取。")
             LabeledContent("Version", value: versionString)
-            NavigationLink("开源许可") { ScrollView { Text((try? String(contentsOf: Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") ?? URL(fileURLWithPath: "/"), encoding: .utf8)) ?? "Offscan · MIT · Copyright 2026 Bartosz Piech").font(.footnote).textSelection(.enabled).padding() }.navigationTitle("开源许可") }
+            NavigationLink("开源许可") { PaperfolioLicensesView() }
+                .accessibilityIdentifier("settings.licenses")
         } header: {
             Text("About")
         }
@@ -159,6 +167,79 @@ struct SettingsView: View {
             }
             isUpdatingLock = false
         }
+    }
+}
+
+private struct PaperfolioLicensesView: View {
+    private var revision: String? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "PaperfolioSourceRevision") as? String,
+              value.count == 40, value.allSatisfy(\.isHexDigit) else { return nil }
+        return value
+    }
+
+    var body: some View {
+        List {
+            Section {
+                if let url = URL(string: "https://github.com/bocmiao/paperfolio-ios/tree/" + (revision ?? "main")) {
+                    Link(destination: url) {
+                        Label("在 GitHub 查看源码", systemImage: "arrow.up.right.square")
+                    }
+                    .accessibilityIdentifier("licenses.source")
+                }
+                if let revision {
+                    Text(verbatim: revision)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("项目源码")
+            }
+            Section {
+                NavigationLink("第三方声明") {
+                    LicenseTextView(title: "第三方声明", contents: resource("ThirdPartyNotices"))
+                }
+                .accessibilityIdentifier("licenses.thirdParty")
+                NavigationLink("GNU AGPL 3.0") {
+                    LicenseTextView(title: "GNU AGPL 3.0", contents: resource("AGPL-3.0"))
+                }
+                .accessibilityIdentifier("licenses.agpl")
+                NavigationLink("PDF 组件许可") {
+                    LicenseTextView(title: "PDF 组件许可", contents: PDFComponentNotices.text)
+                }
+                .accessibilityIdentifier("licenses.pdf")
+            }
+        }
+        .navigationTitle("开源许可")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func resource(_ name: String) -> String? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+}
+
+private struct LicenseTextView: View {
+    let title: LocalizedStringKey
+    let contents: String?
+
+    var body: some View {
+        ScrollView {
+            if let contents, !contents.isEmpty {
+                Text(verbatim: contents)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding()
+                    .accessibilityIdentifier("licenses.text")
+            } else {
+                ContentUnavailableView("无法读取许可文件", systemImage: "doc.badge.ellipsis")
+            }
+        }
+        .navigationTitle(Text(title))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

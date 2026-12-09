@@ -4,8 +4,7 @@ import CryptoKit
 import FlatlyCore
 import Observation
 
-/// iCloud Backup is controlled by iOS. This additional portable snapshot uses
-/// a Files folder grant, so it works without an app-specific iCloud container.
+/// The private iCloud container and optional Files folder have separate settings.
 @MainActor @Observable
 final class CloudBackupCoordinator {
     struct BindingInfo: Codable {
@@ -20,6 +19,7 @@ final class CloudBackupCoordinator {
     private let store: DocumentStore
     private let assembler: DocumentAssembler
     private let location: URL?
+    let automatic: ICloudBackupController
     private(set) var info: BindingInfo?
     private(set) var busy = false
     private(set) var message = ""
@@ -33,9 +33,11 @@ final class CloudBackupCoordinator {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         let file = persistent ? base?.appendingPathComponent("PaperfolioDevice/backup.json") : nil
         location = file
-        if let file, let bytes = try? Data(contentsOf: file) {
-            info = try? JSONDecoder().decode(BindingInfo.self, from: bytes)
-        }
+        let prior = file.flatMap { try? Data(contentsOf: $0) }
+        info = prior.flatMap { try? JSONDecoder().decode(BindingInfo.self, from: $0) }
+        automatic = ICloudBackupController(store: store, assembler: assembler,
+            stateDirectory: file?.deletingLastPathComponent(),
+            hasCustomFolder: prior != nil, environment: persistent ? .system : .offline)
     }
 
     /// Keep this installation's grant and output slot out of other devices'
@@ -105,6 +107,7 @@ final class CloudBackupCoordinator {
     }
 
     func schedule() {
+        automatic.schedule()
         guard info?.enabled == true else { return }
         if busy { pending = true; return }
         delayed?.cancel()
@@ -224,25 +227,270 @@ struct LibraryArchiveView: View {
     @State private var connecting = false
     @State private var working = false
     @State private var status = ""
+    @State private var confirmEnable = false
+    @State private var pendingRestore: RestoreSource?
+    @State private var showFolders = false
+    @State private var showHistory = false
+
+    private enum RestoreSource {
+        case snapshot(ICloudSnapshotStore.Snapshot)
+        case folder(URL)
+    }
+
+    private var automatic: ICloudBackupController { services.cloudBackup.automatic }
+    private var occupied: Bool { working || services.cloudBackup.busy || automatic.busy }
 
     var body: some View {
-        let cloud = services.cloudBackup
         List {
-            Section {
-                LabeledContent("在库文档", value: "\(store.documents.count)")
-                LabeledContent("文件夹", value: "\(store.folders.count)")
+            automaticSection
+            historySection
+            manualSection
+            folderSection
+        }
+        .interactiveDismissDisabled(working)
+        .navigationTitle("备份与恢复")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+                    .disabled(working)
+                    .accessibilityIdentifier("archive.done")
             }
-            Section {
+        }
+        .task { await automatic.refresh() }
+        .alert("允许备份现有资料？", isPresented: $confirmEnable) {
+            Button("确认并开启") { automatic.setEnabled(true) }
+                .accessibilityIdentifier("archive.iCloud.approve")
+            Button("仅保存在本机") { automatic.setEnabled(false) }
+                .accessibilityIdentifier("archive.iCloud.declineAlert")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("原图、编辑结果、已有文字和材料清单会上传到此设备当前登录的 iCloud 账户。请先确认账户正确。")
+        }
+        .alert("恢复这份备份？", isPresented: Binding(
+            get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }
+        ), presenting: pendingRestore) { source in
+            Button("确认恢复") {
+                Task {
+                    switch source {
+                    case .snapshot(let snapshot): await automatic.restore(snapshot)
+                    case .folder(let folder): await run(folder)
+                    }
+                }
+            }
+            .accessibilityIdentifier("archive.restore.confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: { source in
+            switch source {
+            case .snapshot(let snapshot):
+                Text("\(snapshot.deviceName) · \(formatted(snapshot.createdAt)) · \(snapshot.documentCount) 份文档。只恢复缺少的文档，已有和最近删除的文档不会被覆盖。")
+            case .folder(let folder):
+                Text("从「\(folder.lastPathComponent)」恢复缺少的文档，已有和最近删除的文档不会被覆盖。")
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case .success(let folder):
+                if connecting {
+                    Task { await services.cloudBackup.connect(folder) }
+                } else if restoring {
+                    pendingRestore = .folder(folder)
+                } else {
+                    Task { await run(folder) }
+                }
+            case .failure(let error):
+                guard (error as? CocoaError)?.code != .userCancelled else { return }
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    private var automaticSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { automatic.enabled && !automatic.needsApproval },
+                set: { enabled in
+                    if enabled && automatic.needsApproval { confirmEnable = true }
+                    else { automatic.setEnabled(enabled) }
+                }
+            )) {
+                Label("iCloud 自动备份", systemImage: "icloud")
+            }
+            .disabled(occupied)
+            .accessibilityIdentifier("archive.iCloud")
+            if automatic.needsApproval {
+                Text("开启前请确认当前 iCloud 账户。确认前不会上传现有资料。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("仅保存在本机") { automatic.setEnabled(false) }
+                    .disabled(occupied)
+                    .accessibilityIdentifier("archive.iCloud.decline")
+            }
+            HStack(spacing: 10) {
+                if automatic.busy { ProgressView().controlSize(.small) }
+                Text(automatic.status)
+                    .font(.subheadline)
+                    .foregroundStyle(automatic.canRetry ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("archive.iCloud.status")
+            }
+            LabeledContent("本机上次成功备份") {
+                if let date = automatic.lastConfirmed {
+                    Text(verbatim: formatted(date))
+                } else {
+                    Text("尚未确认")
+                }
+            }
+            .accessibilityIdentifier("archive.iCloud.lastConfirmed")
+            LabeledContent("最近一份已上传备份的大小") {
+                if let latest = automatic.snapshots.first(where: { $0.uploaded }) {
+                    Text(verbatim: size(latest.byteCount))
+                } else {
+                    Text("尚未确认")
+                }
+            }
+            .accessibilityIdentifier("archive.iCloud.size")
+            if automatic.enabled && !automatic.needsApproval {
+                Toggle("仅在无线局域网下发起", isOn: Binding(
+                    get: { automatic.wifiOnly }, set: { automatic.setWiFiOnly($0) }
+                ))
+                .disabled(occupied)
+                .accessibilityIdentifier("archive.iCloud.wifiOnly")
+                Button {
+                    Task { await automatic.backUpNow() }
+                } label: {
+                    Label(automatic.canRetry ? "重试备份" : "立即备份", systemImage: "icloud.and.arrow.up")
+                }
+                .disabled(occupied || (store.documents.isEmpty && !automatic.canRetry))
+                .accessibilityIdentifier("archive.iCloud.backup")
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("资料有变化时自动备份到你的 iCloud。关闭不会删除已有备份，也不影响下方的自选文件夹备份。")
+                if automatic.enabled && !automatic.needsApproval {
+                    Text("无线局域网限制仅适用于应用发起自动写入。手动备份不受限制，实际网络传输由 iCloud 调度。")
+                }
+            }
+        }
+    }
+
+    private var historySection: some View {
+        let records = automatic.snapshots
+        return Section {
+            if records.isEmpty {
+                Text("尚未发现备份")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("archive.iCloud.empty")
+            } else {
+                ForEach(records.prefix(showHistory ? records.count : 3)) { item in
+                    historyRow(item)
+                }
+                if records.count > 3 {
+                    Button(showHistory ? "收起历史备份" : "查看全部备份") { showHistory.toggle() }
+                        .accessibilityIdentifier("archive.iCloud.showHistory")
+                }
+            }
+        } header: {
+            HStack {
+                Text("iCloud 备份记录")
+                Spacer()
+                Button("刷新") { Task { await automatic.refresh() } }
+                    .disabled(occupied)
+                    .accessibilityIdentifier("archive.iCloud.refresh")
+            }
+            .textCase(nil)
+        } footer: {
+            VStack(alignment: .leading, spacing: 5) {
+                if !records.isEmpty {
+                    Text("轻点一份备份查看恢复确认。不同备份可能共享文件，单份大小之和不等于 iCloud 实际占用。")
+                }
+                Text("有较新完整备份后，清理本机超过 30 天的旧版本。")
+            }
+        }
+    }
+
+    private func historyRow(_ item: ICloudSnapshotStore.Snapshot) -> some View {
+        Button { pendingRestore = .snapshot(item) } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: formatted(item.createdAt))
+                        .font(.headline)
+                    Text(verbatim: item.deviceName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text("\(item.documentCount) 份文档 · \(item.pageCount) 页 · \(size(item.byteCount))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Label(item.uploaded ? "已上传" : "等待 iCloud 确认",
+                          systemImage: item.uploaded ? "checkmark.icloud" : "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.counterclockwise")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(occupied)
+        .accessibilityHint("校验并恢复缺少的文档")
+        .accessibilityIdentifier("archive.iCloud.snapshot.\(item.id.uuidString)")
+    }
+
+    private var manualSection: some View {
+        Section {
+            Button { select(restore: false) } label: {
+                Label("创建完整备份", systemImage: "externaldrive.badge.plus")
+            }
+            .accessibilityIdentifier("archive.manual.create")
+            Button { select(restore: true) } label: {
+                Label("选择纸序备份文件夹", systemImage: "arrow.counterclockwise")
+            }
+            .accessibilityIdentifier("archive.manual.restore")
+            if working { ProgressView(restoring ? "正在校验并恢复…" : "正在写入备份…") }
+            if !status.isEmpty { Text(status).accessibilityIdentifier("archive.status") }
+        } header: {
+            Text("手动另存与恢复")
+        } footer: {
+            Text("每次另存一份独立备份，含原始资料。请选择可信位置。恢复前会逐文件校验。")
+        }
+        .disabled(occupied)
+    }
+
+    private var folderSection: some View {
+        let cloud = services.cloudBackup
+        return Section {
+            Button {
+                showFolders.toggle()
+            } label: {
+                HStack {
+                    Label("自选文件夹备份", systemImage: "folder")
+                    Spacer()
+                    if let info = cloud.info {
+                        Text(info.enabled ? "已开启" : "已暂停")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: showFolders ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                }
+            }
+            .accessibilityIdentifier("archive.advanced")
+            if showFolders {
                 if let info = cloud.info {
-                    Toggle("自动备份", isOn: Binding(get: { cloud.info?.enabled == true },
+                    Toggle("自动写入文件夹", isOn: Binding(get: { cloud.info?.enabled == true },
                                                       set: { cloud.setEnabled($0) }))
                         .accessibilityIdentifier("archive.auto")
                     LabeledContent("备份文件夹", value: info.folderName)
                     if let date = info.lastWrite {
-                        LabeledContent("上次写入") { Text(date, format: .dateTime.month().day().hour().minute()) }
+                        LabeledContent("上次写入", value: formatted(date))
                     }
                     Button { Task { await cloud.write(force: true) } } label: {
-                        Label("立即备份", systemImage: "icloud.and.arrow.up")
+                        Label("立即写入文件夹", systemImage: "externaldrive")
                     }
                     Button("更换备份文件夹") { select(restore: false, connect: true) }
                     if cloud.canRebuild {
@@ -251,45 +499,32 @@ struct LibraryArchiveView: View {
                     }
                 } else {
                     Button { select(restore: false, connect: true) } label: {
-                        Label("选择 iCloud 云盘文件夹", systemImage: "icloud.and.arrow.up")
-                    }.accessibilityIdentifier("archive.connectCloud")
+                        Label("选择备份文件夹", systemImage: "folder.badge.plus")
+                    }
+                    .accessibilityIdentifier("archive.connectCloud")
                 }
-                if cloud.busy { ProgressView("正在写入备份…") }
-                if !cloud.message.isEmpty { Text(cloud.message).font(.footnote).foregroundStyle(.secondary) }
-            } header: {
-                Text("iCloud 云盘 · 自动备份")
-            } footer: {
-                Text("首次请在「浏览」中选择 iCloud 云盘内的私人文件夹。授权后默认开启，资料变更后在使用 App 时更新一份备份。若选了其他位置，备份会写入该位置。")
             }
-            Section("手动另存") {
-                Button { select(restore: false) } label: { Label("创建完整备份", systemImage: "externaldrive.badge.plus") }
-                Text("每次单独保存原图、编辑结果、已有文字和材料清单，不影响自动备份。")
-                    .font(.footnote).foregroundStyle(.secondary)
+            if cloud.busy { ProgressView("正在写入备份…") }
+            if !cloud.message.isEmpty {
+                Text(cloud.message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("archive.folder.status")
             }
-            Section("从备份恢复") {
-                Button { select(restore: true) } label: { Label("选择纸序备份文件夹", systemImage: "arrow.counterclockwise") }
-                Text("只导入资料库中缺少的文档。恢复前会逐文件校验。备份包含原始资料，请保存在你信任的位置。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if working { ProgressView(restoring ? "正在校验并恢复…" : "正在写入备份…") }
-            if !status.isEmpty { Text(status).accessibilityIdentifier("archive.status") }
-            Section("iPhone 整机备份") {
-                Text("扫描资料默认可随设备备份。请在「设置」→ 你的姓名 → iCloud → iCloud 云备份中确认是否开启。整机备份由 iOS 管理。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+        } header: {
+            Text("Advanced")
+        } footer: {
+            Text("可另外写入「文件」中的指定目录。此处的写入时间只代表保存到该目录，云盘同步进度请在「文件」中查看。")
         }
-        .disabled(working || cloud.busy)
-        .interactiveDismissDisabled(working)
-        .navigationTitle("备份与恢复")
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(working) } }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
-            guard case .success(let folder) = result else { return }
-            if connecting {
-                Task { await cloud.connect(folder) }
-            } else {
-                Task { await run(folder) }
-            }
-        }
+        .disabled(occupied)
+    }
+
+    private func formatted(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private func select(restore: Bool, connect: Bool = false) {
@@ -317,7 +552,7 @@ struct LibraryArchiveView: View {
                 do { try store.restoreArchive(prepared.data) }
                 catch { ArchiveFiles.rollback(prepared.insertedFolders); throw error }
                 services.cloudBackup.schedule()
-                status = "已恢复 \(prepared.data.documents.count) 份文档，跳过 \(prepared.skipped) 份已有文档。"
+                status = String(localized: "已恢复 \(prepared.data.documents.count) 份文档，跳过 \(prepared.skipped) 份已有文档。")
             } else {
                 let snapshot = store.archiveSnapshot()
                 func stable() -> Bool {
@@ -331,7 +566,7 @@ struct LibraryArchiveView: View {
                 }.value
                 defer { staged.discard() }
                 let result = try staged.publish(ifUnchanged: stable() && store.archiveSnapshot() == snapshot)
-                status = "已备份 \(snapshot.documents.count) 份文档至 \(result.lastPathComponent)。"
+                status = String(localized: "已备份 \(snapshot.documents.count) 份文档至 \(result.lastPathComponent)。")
             }
         } catch { status = error.localizedDescription }
     }

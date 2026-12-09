@@ -190,11 +190,27 @@ enum ArchiveFiles {
         try Task.checkCancellation()
         let fm = FileManager.default
         let manifest = folder.appendingPathComponent("manifest.json")
-        var data = try CloudArchiveFiles.read(manifest, coordinated: coordinated) { file in
+        let data = try CloudArchiveFiles.read(manifest, coordinated: coordinated) { file in
             guard fm.fileExists(atPath: file.path) else { throw ArchiveError.notFolder }
             _ = try regularFile(file)
             return try JSONDecoder().decode(LibraryArchive.self, from: Data(contentsOf: file))
         }
+        return try prepare(data, images: images, existing: existing) { page, kind, _, copied in
+            let source = folder.appendingPathComponent(page.id.uuidString, isDirectory: true)
+            let container = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            guard container.isSymbolicLink != true, container.isDirectory == true else { throw ArchiveError.corrupted }
+            let file = source.appendingPathComponent(kind.rawValue + ".jpg")
+            try CloudArchiveFiles.read(file, coordinated: coordinated) { readable in
+                _ = try regularFile(readable)
+                try fm.copyItem(at: readable, to: copied)
+            }
+        }
+    }
+
+    static func prepare(_ input: LibraryArchive, images: PageImageStore, existing: Set<UUID>,
+                        copy: (LibraryArchive.PageEntry, PageImageStore.Kind, String, URL) throws -> Void) throws -> Prepared {
+        let fm = FileManager.default
+        var data = input
         guard data.format == 1 else { throw ArchiveError.format }
         let everyPage = data.documents.flatMap(\.pages).map(\.id)
         guard Set(data.folders.map(\.id)).count == data.folders.count,
@@ -208,21 +224,14 @@ enum ArchiveFiles {
             for doc in data.documents {
                 for page in doc.pages {
                     try Task.checkCancellation()
-                    let source = folder.appendingPathComponent(page.id.uuidString, isDirectory: true)
-                    let container = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-                    guard container.isSymbolicLink != true, container.isDirectory == true else { throw ArchiveError.corrupted }
                     let target = images.url(for: page.id, kind: .original).deletingLastPathComponent()
                     guard !fm.fileExists(atPath: target.path) else { throw ArchiveError.occupied }
                     try fm.createDirectory(at: target, withIntermediateDirectories: false)
                     created.append(target)
                     for kind in PageImageStore.Kind.allCases where kind != .source || page.hasSource {
-                        let file = source.appendingPathComponent(kind.rawValue + ".jpg")
                         guard let expected = page.digests[kind.rawValue] else { throw ArchiveError.corrupted }
                         let copied = images.url(for: page.id, kind: kind)
-                        try CloudArchiveFiles.read(file, coordinated: coordinated) { readable in
-                            _ = try regularFile(readable)
-                            try fm.copyItem(at: readable, to: copied)
-                        }
+                        try copy(page, kind, expected, copied)
                         guard try digest(copied) == expected else { throw ArchiveError.corrupted }
                     }
                 }
@@ -239,13 +248,13 @@ enum ArchiveFiles {
         for url in newlyCreated { try? FileManager.default.removeItem(at: url) }
     }
 
-    fileprivate static func regularFile(_ url: URL) throws -> URLResourceValues {
+    static func regularFile(_ url: URL) throws -> URLResourceValues {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true, values.isRegularFile == true else { throw ArchiveError.corrupted }
         return values
     }
 
-    private static func digest(_ url: URL) throws -> String {
+    static func digest(_ url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()
@@ -412,7 +421,7 @@ enum CloudArchiveFiles {
         }
     }
 
-    fileprivate static func read<T>(_ url: URL, coordinated: Bool, _ body: (URL) throws -> T) throws -> T {
+    static func read<T>(_ url: URL, coordinated: Bool, _ body: (URL) throws -> T) throws -> T {
         try Task.checkCancellation()
         guard coordinated else { return try body(url) }
         var error: NSError?

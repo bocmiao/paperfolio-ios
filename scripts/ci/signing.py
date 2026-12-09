@@ -86,6 +86,13 @@ def install():
         fail("Provisioning profile does not match this explicit Bundle ID")
     if entitlements.get("get-task-allow") or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices"):
         fail("An App Store distribution provisioning profile is required")
+    for setting in ("com.apple.developer.icloud-container-identifiers",
+                    "com.apple.developer.ubiquity-container-identifiers"):
+        if "iCloud." + bundle not in entitlements.get(setting, []):
+            fail("Regenerate the distribution profile with the app's iCloud Documents container")
+    services = entitlements.get("com.apple.developer.icloud-services", [])
+    if not ("CloudDocuments" in services or "*" in services):
+        fail("Missing iCloud Documents capability in provisioning profile")
     if profile["ExpirationDate"].replace(tzinfo=dt.timezone.utc) <= dt.datetime.now(dt.timezone.utc):
         fail("Provisioning profile expired")
     if os.getenv("IOS_PROFILE_NAME") and profile["Name"] != os.environ["IOS_PROFILE_NAME"]:

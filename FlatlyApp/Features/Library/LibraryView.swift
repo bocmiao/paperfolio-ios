@@ -12,6 +12,7 @@ struct LibraryView: View {
     let folder: Folder?
 
     @Environment(DocumentStore.self) private var store
+    @Environment(AppServices.self) private var services
     @Environment(AppRouter.self) private var router
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -187,6 +188,9 @@ struct LibraryView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if isHome && !isFiltering && !isSearching && !isSelecting {
+                        backupNotice
+                    }
                     if isFiltering {
                         Button { clearFilters() } label: {
                             Label("清除筛选 · " + filterSummary, systemImage: "xmark.circle")
@@ -216,6 +220,25 @@ struct LibraryView: View {
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var backupNotice: some View {
+        let cloud = services.cloudBackup.automatic
+        if let notice = cloud.libraryNotice {
+            Button { showArchive = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "icloud").font(.title2)
+                    Text(notice).font(.subheadline).multilineTextAlignment(.leading)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.weight(.medium))
+                }
+                .padding(14)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("library.icloudStatus")
         }
     }
 

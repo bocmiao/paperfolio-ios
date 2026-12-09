@@ -118,10 +118,6 @@
 			isa = PBXBuildFile;
 			fileRef = 25DF95798177CC2EF10F0E8F /* QuickActionInbox.swift */;
 		};
-		807501B47A8D086FFA7C8081 /* ScanDocumentIntent.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */;
-		};
 		79A24064B8DFF5C72A746B5E /* RecentlyDeletedRoute.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */;
@@ -130,6 +126,10 @@
 			isa = PBXBuildFile;
 			fileRef = C96EDDCBF98B273718839CD6 /* RootView.swift */;
 		};
+		E1889D1783B4A2866735B47D /* ScanDocumentIntent.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 0904C4AA07785FE44EB3AB47 /* ScanDocumentIntent.swift */;
+		};
 		A45E527867DD5D06CA066C9A /* SceneDelegate.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = EA48DFB0D9B2B24A0BF6F07A /* SceneDelegate.swift */;
@@ -137,6 +137,14 @@
 		94B6E4EE4D3997BF94C976F2 /* StartupErrorView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 85F52C2355EAB969FA507E0F /* StartupErrorView.swift */;
+		};
+		0FC4040A1F18E0D2F78BEBF8 /* ICloudBackupController.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 58AC0C37367411A04C25A84E /* ICloudBackupController.swift */;
+		};
+		9A28D73EF67AFEF0691BECFD /* ICloudSnapshotStore.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = D37830521963FF1B6373B204 /* ICloudSnapshotStore.swift */;
 		};
 		D592E9D8F54507AE30D10D1C /* LibraryArchive.swift */ = {
 			isa = PBXBuildFile;
@@ -370,6 +378,10 @@
 			isa = PBXBuildFile;
 			fileRef = FABF8399C583A510E616B939 /* ExportFormat.swift */;
 		};
+		52BD3FF3CF4D9E474B72A2D5 /* ExportPreviewPanel.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 3291BE3F2FDF906DE5514B7F /* ExportPreviewPanel.swift */;
+		};
 		3D7E8C8E20FDBCCFE1670F70 /* ExportService.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 92966F416D27F81293E371DD /* ExportService.swift */;
@@ -377,10 +389,6 @@
 		C6208BE796EAD32E86084144 /* ExportSheet.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 7DE8647DBFA7081029A88083 /* ExportSheet.swift */;
-		};
-		A6B9493D102772B90827EEEE /* ExportPreviewPanel.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */;
 		};
 		75BF9FA0018153EAB779240E /* ExportedFiles.swift */ = {
 			isa = PBXBuildFile;
@@ -438,6 +446,10 @@
 			isa = PBXBuildFile;
 			fileRef = 5B176FE7A0C0F9CD35FA0DA0 /* DocumentCard.swift */;
 		};
+		5717EF37E015201D6EB3F799 /* DocumentTagEditor.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = CA72778A2CF88F7C5DE9DC6F /* DocumentTagEditor.swift */;
+		};
 		D8F6C0910CB2FDE388F53013 /* FolderRow.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = A9CA6A4D06DBC535A8E471E0 /* FolderRow.swift */;
@@ -465,10 +477,6 @@
 		85BD85286579A8E2C2AF0571 /* LibraryView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 22DA8F2C296D16F116948A4C /* LibraryView.swift */;
-		};
-		88D2AA82AF375296D3615402 /* DocumentTagEditor.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */;
 		};
 		556047207011CE0EC6F5BC08 /* MoveToFolderSheet.swift */ = {
 			isa = PBXBuildFile;
@@ -514,6 +522,10 @@
 			isa = PBXBuildFile;
 			fileRef = 517C80E6D442065A3E07638F /* MarkupWorkspace.swift */;
 		};
+		0B75DE37537DB0034D66BF92 /* OCRHitsView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 566D654225FEC190A2CCA6EE /* OCRHitsView.swift */;
+		};
 		AB477B71FD85F68B417340BA /* OCRLineReview.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = E20B2E6B3FC1BD7054D9347E /* OCRLineReview.swift */;
@@ -521,10 +533,6 @@
 		1D66B04ABDA53FFD52A5B6A3 /* OCRTextView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 9931CEFBBE4870EFBF7BC802 /* OCRTextView.swift */;
-		};
-		D5BF8AF55EB80D3A2DD64698 /* OCRHitsView.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = 54403499115FE7D62DD9224F /* OCRHitsView.swift */;
 		};
 		E0F06147A27AB5975EAAA93B /* ReadableTextCache.swift */ = {
 			isa = PBXBuildFile;
@@ -630,21 +638,21 @@
 			isa = PBXBuildFile;
 			fileRef = 09301744411633865428C1A3 /* SignaturePlacementView.swift */;
 		};
+		0A2069C459538F49DB45DC2E /* PaperlessDesk.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = F7780ECFDCD65DE27851EE2C /* PaperlessDesk.swift */;
+		};
 		BD779603CD2407F49BBC020C /* TransferWorkspace.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 51FB466D0523A2090FD5A2C1 /* TransferWorkspace.swift */;
 		};
-		AEDD0B11658ABF08F41B97BD /* PaperlessDesk.swift */ = {
+		F1976B33EBCDDF342E584E58 /* LongImageDesk.swift */ = {
 			isa = PBXBuildFile;
-			fileRef = 72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */;
+			fileRef = 19A0DF32B3707351FE4F796B /* LongImageDesk.swift */;
 		};
 		CC679B2ABC96E2340A59777B /* PDFDeskView.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */;
-		};
-		8B0F48A475F4A5454B087BD0 /* LongImageDesk.swift */ = {
-			isa = PBXBuildFile;
-			fileRef = A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */;
 		};
 		4B06899E5F9BAB01A80337A6 /* ReadingDesk.swift */ = {
 			isa = PBXBuildFile;
@@ -665,6 +673,10 @@
 		D81A18AB1339E39ACFE879C9 /* Models.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 6502EC78120BA975C49CD583 /* Models.swift */;
+		};
+		5CA222BC361416DB2F4DA8FD /* AGPL-3.0.txt */ = {
+			isa = PBXBuildFile;
+			fileRef = 5F0A9669C84E2DD745A2410E /* AGPL-3.0.txt */;
 		};
 		7E0505758426E297FB2BE414 /* Assets.xcassets */ = {
 			isa = PBXBuildFile;
@@ -713,6 +725,14 @@
 		9F8BD6953D3EAFE3823F3F55 /* ArchiveIntegrationTests.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = F3A1D5032F01FB6671C181EA /* ArchiveIntegrationTests.swift */;
+		};
+		EA066DF198A3435208957209 /* ICloudBackupControllerTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */;
+		};
+		38D7814538194F04310A6B5D /* ICloudSnapshotStoreTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 2A5109EC982A7BAC31EBE831 /* ICloudSnapshotStoreTests.swift */;
 		};
 		B66AE45933F7D7AFCD7F92B6 /* PDFBindingTests.swift */ = {
 			isa = PBXBuildFile;
@@ -935,12 +955,6 @@
 			path = QuickActionInbox.swift;
 			sourceTree = "<group>";
 		};
-		E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = ScanDocumentIntent.swift;
-			sourceTree = "<group>";
-		};
 		4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -953,6 +967,12 @@
 			path = RootView.swift;
 			sourceTree = "<group>";
 		};
+		0904C4AA07785FE44EB3AB47 /* ScanDocumentIntent.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ScanDocumentIntent.swift;
+			sourceTree = "<group>";
+		};
 		EA48DFB0D9B2B24A0BF6F07A /* SceneDelegate.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -963,6 +983,18 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = StartupErrorView.swift;
+			sourceTree = "<group>";
+		};
+		58AC0C37367411A04C25A84E /* ICloudBackupController.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ICloudBackupController.swift;
+			sourceTree = "<group>";
+		};
+		D37830521963FF1B6373B204 /* ICloudSnapshotStore.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ICloudSnapshotStore.swift;
 			sourceTree = "<group>";
 		};
 		B22609AEB9D32718220664B8 /* LibraryArchive.swift */ = {
@@ -1313,6 +1345,12 @@
 			path = ExportFormat.swift;
 			sourceTree = "<group>";
 		};
+		3291BE3F2FDF906DE5514B7F /* ExportPreviewPanel.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ExportPreviewPanel.swift;
+			sourceTree = "<group>";
+		};
 		92966F416D27F81293E371DD /* ExportService.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1323,12 +1361,6 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = ExportSheet.swift;
-			sourceTree = "<group>";
-		};
-		B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = ExportPreviewPanel.swift;
 			sourceTree = "<group>";
 		};
 		565B4BD2999883B304C6FC36 /* ExportedFiles.swift */ = {
@@ -1415,6 +1447,12 @@
 			path = DocumentCard.swift;
 			sourceTree = "<group>";
 		};
+		CA72778A2CF88F7C5DE9DC6F /* DocumentTagEditor.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DocumentTagEditor.swift;
+			sourceTree = "<group>";
+		};
 		A9CA6A4D06DBC535A8E471E0 /* FolderRow.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1455,12 +1493,6 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = LibraryView.swift;
-			sourceTree = "<group>";
-		};
-		BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = DocumentTagEditor.swift;
 			sourceTree = "<group>";
 		};
 		4802A1886DA1429E1FCE50FE /* MoveToFolderSheet.swift */ = {
@@ -1529,6 +1561,12 @@
 			path = MarkupWorkspace.swift;
 			sourceTree = "<group>";
 		};
+		566D654225FEC190A2CCA6EE /* OCRHitsView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = OCRHitsView.swift;
+			sourceTree = "<group>";
+		};
 		E20B2E6B3FC1BD7054D9347E /* OCRLineReview.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1539,12 +1577,6 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = OCRTextView.swift;
-			sourceTree = "<group>";
-		};
-		54403499115FE7D62DD9224F /* OCRHitsView.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = OCRHitsView.swift;
 			sourceTree = "<group>";
 		};
 		394ED75481C71A6CFC59EB44 /* ReadableTextCache.swift */ = {
@@ -1703,28 +1735,28 @@
 			path = SignaturePlacementView.swift;
 			sourceTree = "<group>";
 		};
+		F7780ECFDCD65DE27851EE2C /* PaperlessDesk.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PaperlessDesk.swift;
+			sourceTree = "<group>";
+		};
 		51FB466D0523A2090FD5A2C1 /* TransferWorkspace.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = TransferWorkspace.swift;
 			sourceTree = "<group>";
 		};
-		72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */ = {
+		19A0DF32B3707351FE4F796B /* LongImageDesk.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
-			path = PaperlessDesk.swift;
+			path = LongImageDesk.swift;
 			sourceTree = "<group>";
 		};
 		D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = PDFDeskView.swift;
-			sourceTree = "<group>";
-		};
-		A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = sourcecode.swift;
-			path = LongImageDesk.swift;
 			sourceTree = "<group>";
 		};
 		8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */ = {
@@ -1761,6 +1793,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = Models.swift;
+			sourceTree = "<group>";
+		};
+		5F0A9669C84E2DD745A2410E /* AGPL-3.0.txt */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text;
+			path = "AGPL-3.0.txt";
 			sourceTree = "<group>";
 		};
 		C8A1B3AD2B73DD994ED14B48 /* Assets.xcassets */ = {
@@ -1834,6 +1872,18 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = ArchiveIntegrationTests.swift;
+			sourceTree = "<group>";
+		};
+		CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ICloudBackupControllerTests.swift;
+			sourceTree = "<group>";
+		};
+		2A5109EC982A7BAC31EBE831 /* ICloudSnapshotStoreTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ICloudSnapshotStoreTests.swift;
 			sourceTree = "<group>";
 		};
 		8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */ = {
@@ -1934,9 +1984,9 @@
 				0FE9680413912D25BC682673 /* OnAccentForeground.swift */,
 				F84EDFEF32B74638894D32F1 /* QuickAction.swift */,
 				25DF95798177CC2EF10F0E8F /* QuickActionInbox.swift */,
-				E07507FFEECD119290CCB49B /* ScanDocumentIntent.swift */,
 				4048293E769107AADDE176CC /* RecentlyDeletedRoute.swift */,
 				C96EDDCBF98B273718839CD6 /* RootView.swift */,
+				0904C4AA07785FE44EB3AB47 /* ScanDocumentIntent.swift */,
 				EA48DFB0D9B2B24A0BF6F07A /* SceneDelegate.swift */,
 				85F52C2355EAB969FA507E0F /* StartupErrorView.swift */,
 			);
@@ -1946,6 +1996,8 @@
 		FCD7200AC270864F99C943E5 /* Archive */ = {
 			isa = PBXGroup;
 			children = (
+				58AC0C37367411A04C25A84E /* ICloudBackupController.swift */,
+				D37830521963FF1B6373B204 /* ICloudSnapshotStore.swift */,
 				B22609AEB9D32718220664B8 /* LibraryArchive.swift */,
 				E7BA479EBCD013FCDD0C6F35 /* LibraryArchiveView.swift */,
 			);
@@ -2039,9 +2091,9 @@
 				783388EF134AAEB3F3A68E9C /* DocumentExportPicker.swift */,
 				96D99207523433460E46880A /* ExportDocumentHeader.swift */,
 				FABF8399C583A510E616B939 /* ExportFormat.swift */,
+				3291BE3F2FDF906DE5514B7F /* ExportPreviewPanel.swift */,
 				92966F416D27F81293E371DD /* ExportService.swift */,
 				7DE8647DBFA7081029A88083 /* ExportSheet.swift */,
-				B2B1509C116686DB9679CDB8 /* ExportPreviewPanel.swift */,
 				565B4BD2999883B304C6FC36 /* ExportedFiles.swift */,
 				03322D22D2188E55F9381D83 /* PDFPasswordView.swift */,
 				A0F5CC81B274F1500EBA0A71 /* PageSizeOption+DisplayName.swift */,
@@ -2070,6 +2122,7 @@
 			isa = PBXGroup;
 			children = (
 				5B176FE7A0C0F9CD35FA0DA0 /* DocumentCard.swift */,
+				CA72778A2CF88F7C5DE9DC6F /* DocumentTagEditor.swift */,
 				A9CA6A4D06DBC535A8E471E0 /* FolderRow.swift */,
 				C104BC3CF942911A0E72853F /* LibraryCaptureFlow.swift */,
 				D5A2BC9D56B540ADC2E609FB /* LibraryFolderRowLabel.swift */,
@@ -2077,7 +2130,6 @@
 				8DE41FD4DB9D1A4E275E89D1 /* LibraryStartPanel.swift */,
 				0ED6015219393E2E581BD0EC /* LibraryTextPrompt.swift */,
 				22DA8F2C296D16F116948A4C /* LibraryView.swift */,
-				BDB463A3F18F7906603B0367 /* DocumentTagEditor.swift */,
 				4802A1886DA1429E1FCE50FE /* MoveToFolderSheet.swift */,
 				DC87E204178A9F5CC97076F4 /* PageImageView.swift */,
 				A253958A218A271C5B408B46 /* RecentlyDeletedFolderRow.swift */,
@@ -2110,9 +2162,9 @@
 		34F4AD327DDCE3AAD1436C2B /* OCRText */ = {
 			isa = PBXGroup;
 			children = (
+				566D654225FEC190A2CCA6EE /* OCRHitsView.swift */,
 				E20B2E6B3FC1BD7054D9347E /* OCRLineReview.swift */,
 				9931CEFBBE4870EFBF7BC802 /* OCRTextView.swift */,
-				54403499115FE7D62DD9224F /* OCRHitsView.swift */,
 				394ED75481C71A6CFC59EB44 /* ReadableTextCache.swift */,
 			);
 			path = OCRText;
@@ -2181,8 +2233,8 @@
 		E76921ACE9B3D90BA51057D5 /* Transfer */ = {
 			isa = PBXGroup;
 			children = (
+				F7780ECFDCD65DE27851EE2C /* PaperlessDesk.swift */,
 				51FB466D0523A2090FD5A2C1 /* TransferWorkspace.swift */,
-				72F03A4D14CBDF2EC173A8F8 /* PaperlessDesk.swift */,
 			);
 			path = Transfer;
 			sourceTree = "<group>";
@@ -2190,8 +2242,8 @@
 		C85A948EFC6B8389E7A0F882 /* Workspace */ = {
 			isa = PBXGroup;
 			children = (
+				19A0DF32B3707351FE4F796B /* LongImageDesk.swift */,
 				D3446D3B79D2EC0C658F8778 /* PDFDeskView.swift */,
-				A5C4DF03BE2DFFBF30D794E2 /* LongImageDesk.swift */,
 				8597D608FB7E8D4CBC9FB821 /* ReadingDesk.swift */,
 				3F28F1EBE8FE13759E327921 /* WorkspaceBar.swift */,
 			);
@@ -2236,6 +2288,7 @@
 		6C8F40CC02FF6EC4C8BEDFDF /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				5F0A9669C84E2DD745A2410E /* AGPL-3.0.txt */,
 				C8A1B3AD2B73DD994ED14B48 /* Assets.xcassets */,
 				9A2DEFB2F61965C619A85127 /* InfoPlist.xcstrings */,
 				09E1B0B7C4EEA038053558FB /* Localizable.xcstrings */,
@@ -2274,6 +2327,8 @@
 			isa = PBXGroup;
 			children = (
 				F3A1D5032F01FB6671C181EA /* ArchiveIntegrationTests.swift */,
+				CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */,
+				2A5109EC982A7BAC31EBE831 /* ICloudSnapshotStoreTests.swift */,
 				8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */,
 			);
 			path = AppTests;
@@ -2422,6 +2477,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5CA222BC361416DB2F4DA8FD /* AGPL-3.0.txt */,
 				7E0505758426E297FB2BE414 /* Assets.xcassets */,
 				5A43A70C09282E9F299A9628 /* InfoPlist.xcstrings */,
 				DD97A38BF720C29C93AB13EB /* Localizable.xcstrings */,
@@ -2477,11 +2533,13 @@
 				FCAC6941077257C48C106544 /* OnAccentForeground.swift */,
 				57E7E433CC493E17CD8B8180 /* QuickAction.swift */,
 				F2B50EE0178307FE06065007 /* QuickActionInbox.swift */,
-				807501B47A8D086FFA7C8081 /* ScanDocumentIntent.swift */,
 				79A24064B8DFF5C72A746B5E /* RecentlyDeletedRoute.swift */,
 				C66D8F813DE3761668AFF369 /* RootView.swift */,
+				E1889D1783B4A2866735B47D /* ScanDocumentIntent.swift */,
 				A45E527867DD5D06CA066C9A /* SceneDelegate.swift */,
 				94B6E4EE4D3997BF94C976F2 /* StartupErrorView.swift */,
+				0FC4040A1F18E0D2F78BEBF8 /* ICloudBackupController.swift */,
+				9A28D73EF67AFEF0691BECFD /* ICloudSnapshotStore.swift */,
 				D592E9D8F54507AE30D10D1C /* LibraryArchive.swift */,
 				A280411757B5CB5700551680 /* LibraryArchiveView.swift */,
 				92FF350CFC503F4D6A599A5D /* CameraCaptureFlow.swift */,
@@ -2540,9 +2598,9 @@
 				00A042C747D1789BFE721A95 /* DocumentExportPicker.swift */,
 				C16765F911FBE1439209A32D /* ExportDocumentHeader.swift */,
 				5241B2BB232FB6F36DD9E728 /* ExportFormat.swift */,
+				52BD3FF3CF4D9E474B72A2D5 /* ExportPreviewPanel.swift */,
 				3D7E8C8E20FDBCCFE1670F70 /* ExportService.swift */,
 				C6208BE796EAD32E86084144 /* ExportSheet.swift */,
-				A6B9493D102772B90827EEEE /* ExportPreviewPanel.swift */,
 				75BF9FA0018153EAB779240E /* ExportedFiles.swift */,
 				4DDE1147DABCF85E9FCDFF13 /* PDFPasswordView.swift */,
 				FE187E3A802D3EB659B037DB /* PageSizeOption+DisplayName.swift */,
@@ -2557,6 +2615,7 @@
 				1A67DB5850073A38413BA462 /* StagedPageReview.swift */,
 				D16282821764D63EC16BC22F /* StagedPageReviewPhase.swift */,
 				30BB52255BBFDE6DDC02AB04 /* DocumentCard.swift */,
+				5717EF37E015201D6EB3F799 /* DocumentTagEditor.swift */,
 				D8F6C0910CB2FDE388F53013 /* FolderRow.swift */,
 				0EC763D0DCA51563B348845F /* LibraryCaptureFlow.swift */,
 				AFFD4D4C69ED73610535722D /* LibraryFolderRowLabel.swift */,
@@ -2564,7 +2623,6 @@
 				52B6A6848C619D6FA6277524 /* LibraryStartPanel.swift */,
 				924AC79C6D62AD4458D4B877 /* LibraryTextPrompt.swift */,
 				85BD85286579A8E2C2AF0571 /* LibraryView.swift */,
-				88D2AA82AF375296D3615402 /* DocumentTagEditor.swift */,
 				556047207011CE0EC6F5BC08 /* MoveToFolderSheet.swift */,
 				C6CDB472A7000DB6B37AA8F0 /* PageImageView.swift */,
 				5AF08B9DFAF2E17FA3ABA810 /* RecentlyDeletedFolderRow.swift */,
@@ -2576,9 +2634,9 @@
 				1909E740B39FD915807D329E /* LockScreenView.swift */,
 				61EF9CEA7A4FB9DC34762C00 /* LockWindowPresenter.swift */,
 				F8634A6E0B9C48038A4B93FB /* MarkupWorkspace.swift */,
+				0B75DE37537DB0034D66BF92 /* OCRHitsView.swift */,
 				AB477B71FD85F68B417340BA /* OCRLineReview.swift */,
 				1D66B04ABDA53FFD52A5B6A3 /* OCRTextView.swift */,
-				D5BF8AF55EB80D3A2DD64698 /* OCRHitsView.swift */,
 				E0F06147A27AB5975EAAA93B /* ReadableTextCache.swift */,
 				CFFE33C2989C7EAB33884ACC /* OfficeArchive.swift */,
 				146EA33EAA14600FC1EC6016 /* OfficeLayout.swift */,
@@ -2605,10 +2663,10 @@
 				B9AAFF2E0C8D8832354C4DC7 /* SignatureFrameGeometry.swift */,
 				D7FFF800F12A79B6F4FBDF86 /* SignatureInk.swift */,
 				70765D8431492EA0B53C4073 /* SignaturePlacementView.swift */,
+				0A2069C459538F49DB45DC2E /* PaperlessDesk.swift */,
 				BD779603CD2407F49BBC020C /* TransferWorkspace.swift */,
-				AEDD0B11658ABF08F41B97BD /* PaperlessDesk.swift */,
+				F1976B33EBCDDF342E584E58 /* LongImageDesk.swift */,
 				CC679B2ABC96E2340A59777B /* PDFDeskView.swift */,
-				8B0F48A475F4A5454B087BD0 /* LongImageDesk.swift */,
 				4B06899E5F9BAB01A80337A6 /* ReadingDesk.swift */,
 				F31FDF5F849C4354AF6D9C74 /* WorkspaceBar.swift */,
 				DD189C55E9451AB42FC394E9 /* DocumentStore.swift */,
@@ -2627,6 +2685,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				9F8BD6953D3EAFE3823F3F55 /* ArchiveIntegrationTests.swift */,
+				EA066DF198A3435208957209 /* ICloudBackupControllerTests.swift */,
+				38D7814538194F04310A6B5D /* ICloudSnapshotStoreTests.swift */,
 				B66AE45933F7D7AFCD7F92B6 /* PDFBindingTests.swift */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2668,6 +2728,8 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_MODULE_NAME = Paperfolio;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "Config/Paperfolio.entitlements";
+				PAPERFOLIO_SOURCE_REVISION = main;
 				PRODUCT_BUNDLE_IDENTIFIER = app.paperfolio.scanner;
 				INFOPLIST_KEY_CFBundleDisplayName = "纸序扫描";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -2691,6 +2753,8 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_MODULE_NAME = Paperfolio;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "Config/Paperfolio.entitlements";
+				PAPERFOLIO_SOURCE_REVISION = main;
 				PRODUCT_BUNDLE_IDENTIFIER = app.paperfolio.scanner;
 				INFOPLIST_KEY_CFBundleDisplayName = "纸序扫描";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

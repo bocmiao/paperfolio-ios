@@ -2,6 +2,15 @@ import Foundation
 import CoreGraphics
 import PDFKit
 
+public enum PDFComponentNotices {
+    public static var text: String {
+        guard let file = Bundle.module.url(forResource: "LICENSES", withExtension: "txt",
+                                           subdirectory: "PDFBindingResources"),
+              let notices = try? String(contentsOf: file, encoding: .utf8) else { return "" }
+        return notices
+    }
+}
+
 public enum PDFBinding {
     public struct Source: Sendable {
         public var url: URL

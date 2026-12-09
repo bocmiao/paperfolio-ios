@@ -26,15 +26,19 @@
 
 拍照后默认仍为原彩裁边，不自动提取文字。编辑页的「滤镜」提供原彩、智能增强、增强并锐化、浅字增强、灰度和黑白。印刷小字可以试「增强并锐化」，淡铅笔可以试「浅字增强」。再次点已选滤镜可细调。选页或全部应用仅复制滤镜，目标页面各自保留裁剪、旋转、书页展平、签名及手动调整。
 
-资料库的「备份与恢复」优先提供 iCloud 云盘。第一次在「文件」中选择自己的 iCloud 云盘文件夹，之后默认自动更新本机专属的一份完整备份。所选文件夹决定实际位置。设备有权访问且 App 运行时，保存文档后会合并短时间内的修改并尝试写入，回到前台会重新检查。空库不会清掉原有备份。可暂停、更换位置或立即写入，也可手动另存独立的历史副本。云端上传状态以「文件」为准。
+新安装默认开启「iCloud 自动备份」。登录 Apple 账户并在系统中启用 iCloud 云盘后，App 使用自己的容器，无需选取文件夹或注册账号。首页左上角「纸序扫描」或设置中打开「备份与恢复」。可关闭备份或立即备份，关闭不会删除历史。同一账户重装或换机后，进入备份记录选择要恢复的版本。资料库保存在本机，不会在另一台设备上实时同步删除。已设置自选目录的老用户继续沿用原设置。升级时若已有本地资料，或更换 iCloud 账户，先确认再上传。
 
-保存时选择容纳备份的上级文件夹，恢复时选择包含 manifest.json 的备份文件夹。更换位置时，首次写入成功后才会替换原有设置。自动检查会核对文件清单，发现缺页或混入其他文件时会保留原件，可选择另建备份。恢复时校验文件摘要，只导入当前资料库和最近删除中都没有的文档。
+使用期间，文档及核对字段变更后会合并短时间内的修改，回到前台或恢复网络后重试。默认只在无线局域网或有线网络下发起自动备份，手动备份可直接发起，实际传输由 iOS 调度。只有 iCloud 确认清单和关联文件都已上传，才显示成功。备份包含原始材料、编辑与批注、已有文字和材料清单。每台设备按内容摘要复用未变的图片，空库不覆盖旧记录。有较新的完整备份时才清理本设备超过 30 天的旧版本。恢复会逐文件校验，只合并资料库及最近删除中缺少的文档。
+
+「自选文件夹」和手动另存是独立的可选方式。保存时选择上级目录，恢复时选择包含 manifest.json 的备份文件夹。选择私人位置，避免将原始材料放进共享目录。更换目录失败时保留旧设置。
 
 换机或重装后先在「备份与恢复」中选择包含 manifest.json 的备份文件夹。恢复会核对图片摘要并跳过已有文档。文件夹授权只保留在本机。iOS 自带的设备备份独立运行，需由用户在「设置」中启用。
 
 ## 构建
 
 在安装 Xcode 26 和 XcodeGen 的 Mac 上，在项目根目录执行以下命令。可设置环境变量 `BUNDLE_ID_PREFIX` 更换 Bundle ID，默认值为 `app.paperfolio.scanner`。
+
+设备版需在自己的 Apple 开发者团队为 App ID 开通 iCloud Documents，关联名称为 iCloud.加上 Bundle ID 的专属容器并重新生成分发描述文件。设备签名读取 Config/Paperfolio.entitlements。模拟器测试通过隔离的临时目录验证版本、去重、迁移、账号切换和恢复，不使用测试员的私人云盘。
 
 ```sh
 bash scripts/generate-project.sh
@@ -65,6 +69,10 @@ Xcode 中可运行应用测试 `PaperfolioTests` 和界面测试 `FlatlyUITests`
 
 签名使用仓库 Secrets `APPLE_TEAM_ID`、`IOS_CERT_P12_BASE64`、`IOS_CERT_PASSWORD`、`IOS_PROFILE_BASE64`。可选 `IOS_PROFILE_NAME` 用于额外核对。TestFlight 另读 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_CONTENT`，并要求 Apple 端已有当前 Bundle ID 对应的 App 记录。内部组默认名为 `Paperfolio Internal`。流程仅分配构建，成员由账号管理员管理。运行产物保留 14 天。[发布流程](.github/workflows/ios.yml) · [ios-ship 来源](scripts/ci/ios-ship-NOTICE)
 
-## 开源来源
+## 开源来源与授权
 
-本项目使用 Bartosz Piech 的 MIT 许可 Offscan 代码，固定上游提交为 `7b8d682aa63b622a8d0865f1db6de7f9e284e5db`。保留了原始许可，发行包内也包含完整声明。纸序扫描的中文界面、应用图标、页面工作区、材料清单、Office 导出、归档和自选目的地属于本项目的扩展。[上游源码](https://github.com/bartoszpiech/offscan) · [许可](LICENSE) · [发行包声明](FlatlyApp/Resources/ThirdPartyNotices.txt)
+2026 年 12 月 9 日起，纸序扫描对项目权利人明确纳入的自有新增代码和修改实行双重许可。社区可按 [GNU AGPL 第 3 版（仅此版本）](LICENSE) 使用和分发。项目权利人及其明确指定的发行方还可依[官方发行许可](LICENSES/Official-Distribution.md)通过 Apple TestFlight 和 App Store 发行官方构建。未来投稿不会自动纳入第二项许可。
+
+纸序扫描基于 Bartosz Piech 的 [Offscan 固定版本](https://github.com/bartoszpiech/offscan/tree/7b8d682aa63b622a8d0865f1db6de7f9e284e5db)。[历史版本](https://github.com/bocmiao/paperfolio-ios/tree/1139d22f599a7cd53e748af387bc87c9a39e4004)中已经按 [MIT](LICENSES/MIT.txt) 发布的部分继续适用原许可。第三方组件和构建工具保留各自条款。
+
+[范围、例外和对应源码获取方法](LICENSES/README.md) · [贡献规则](CONTRIBUTING.md) · [应用内声明](FlatlyApp/Resources/ThirdPartyNotices.txt) · [PDF 依赖离线源码与构建文件](LICENSES/pdf-lib-1.17.1-source.zip) · [联系维护者 bocmiao](https://github.com/bocmiao)

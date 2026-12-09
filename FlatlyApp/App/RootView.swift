@@ -53,6 +53,9 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             handleScenePhase(phase)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in
+            services.cloudBackup.automatic.identityChanged()
+        }
         .task {
             // Restarts whenever a full-screen cover closes; the maintenance itself runs once per
             // AppServices (and seeds the DEBUG demo library first).

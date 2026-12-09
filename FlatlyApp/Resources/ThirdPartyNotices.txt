@@ -1,5 +1,58 @@
 纸序扫描 Paperfolio
 
+社区许可与官方发行
+
+许可政策第 1 版，2026 年 12 月 9 日。自本次变更起，项目权利人对有权许可的新增代码及修改采用 GNU Affero General Public License 第 3 版（仅此版本，AGPL-3.0-only）。各贡献者保留自己的著作权。本程序按许可提供，不作适销性或特定用途适用性等保证。完整条款见「开源许可」中的 GNU AGPL 3.0。
+
+明确纳入的自有改动同时适用下列独立的官方发行许可。既有 MIT 及其他第三方许可不变。
+
+纸序扫描官方发行许可
+
+第 1 版 · 2026 年 12 月 9 日
+
+一、许可人和适用的代码
+
+本许可由就本人作品明确采用本条款的项目权利人分别授予。各许可人只授予自己有权许可的部分，不代表其他作者或机构作出承诺。
+
+首次范围以纸序扫描官方仓库 https://github.com/bocmiao/paperfolio-ios 为准。采用并发布本条款的项目权利人在此明确纳入从历史基线 1139d22f599a7cd53e748af387bc87c9a39e4004 之后、截至首次包含本文件的提交（含该提交）由其自行创作且有权按本条款许可的新增代码和修改。共同创作或其他来源的内容，须有覆盖相关权利的明确许可。
+
+后续修改仅在相应权利人明确选择适用本许可并标明所涉提交、文件或版本后纳入。投稿、合并、仓库权限、参与维护或列入构建均不会自动产生本许可。既有 MIT 代码、上游 Offscan、PDF 组件及其他第三方内容保留各自许可。
+
+二、官方发行方和构建
+
+官方发行方指项目权利人本人，以及经其明确指定、通过纸序扫描官方 App Store Connect 应用记录发行的主体。指定应可核实，并明确适用的应用、版本或提交范围。GitHub 维护者 bocmiao 是项目联系入口，账号名称本身不证明任何人的权属或发行资格。
+
+官方构建限于上述发行方为该应用制作并经 Apple TestFlight 或 App Store 提供的二进制版本、测试版及更新。发行方应保留构建号、源码提交号及相关授权依据，并核对全部组成部分。对缺少所需授权的内容，应取得许可、替换或移除，或依据允许相应发行行为的其他许可处理。
+
+三、授予发行方及 Apple 的权利
+
+许可人在其权利存续期内，向官方发行方授予全球、非独占、免许可费的许可，允许其为制作、提交、维护和发行官方构建而复制、修改、整合、编译、测试、签名、打包和上传适用代码，通过上述渠道提供测试、免费或付费下载及更新。发行方可以委托受其指示的服务提供者完成所需技术工作。
+
+发行方有权在上述渠道运行所需的范围内，将相应权利再许可给 Apple、相关 Apple 实体及其履约服务商，包括审核、测试、复制、托管、缓存、技术处理、签名、加密、展示和推广官方构建，以及向合资格用户交付、更新、恢复和提供重新下载。发行方可按适用渠道协议安排代理或代销，并授予下列终端使用权。上述权限仅用于本许可所述目的。
+
+四、测试者和终端用户
+
+许可人授权官方发行方向获准的 TestFlight 测试者授予在有效测试期内按 TestFlight 条款下载、安装、运行及测试官方测试版的权利。发行方获准向 App Store 用户授予按适用使用规则和最终用户许可协议下载、安装、运行、更新、备份、恢复及重新下载官方版本的权利。渠道允许的家庭共享或机构使用亦在授权范围内。实际可用范围及期限依相应渠道条款和适用法律确定。
+
+本许可不授予公众以官方名义重新发行、转售或在其他渠道分发构建的权利，不授予独立使用商标、签名凭据或用户数据的权利。用户依法或依其他许可享有的权利不受影响。
+
+五、其他许可与渠道协议
+
+对本条款明确覆盖的代码，官方发行方可以独立依据本许可行使上述权利，无需同时依赖社区 AGPL 许可。本许可不修改或撤销任何人根据 GNU AGPL 第 3 版、MIT 或其他许可已获得的权利，也不免除第三方许可规定的义务。
+
+本文件不代替 Apple 开发者协议、TestFlight 条款或最终用户许可协议，不构成代任何人签署、接受这些协议或获得 Apple 批准的证明。各方仍须分别遵守适用法律和渠道协议。超出本许可范围的权利仍归相应权利人所有。
+
+项目联系 https://github.com/bocmiao
+
+项目源码与贡献说明
+https://github.com/bocmiao/paperfolio-ios
+https://github.com/bocmiao/paperfolio-ios/blob/main/LICENSES/README.md
+维护者联络 https://github.com/bocmiao
+
+在「开源许可」的项目源码入口查看对应构建提交。源码包含应用、工程配置、构建脚本和 LICENSES/pdf-lib-1.17.1-source.zip 离线源码包。若构建未提供提交号，请联系发行者核对版本。
+
+Offscan 及历史 MIT 代码
+
 本应用的扫描器、资料库和部分图像处理代码基于 Offscan。
 https://github.com/bartoszpiech/offscan
 使用的上游提交为 7b8d682aa63b622a8d0865f1db6de7f9e284e5db。
@@ -25,3 +78,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+以上 MIT 通知适用于 Offscan。历史版本截至 1139d22f599a7cd53e748af387bc87c9a39e4004 已经按 MIT 发布的部分继续适用原许可。纸序扫描对扫描、整理、导出和备份等功能作了修改。
+
+PDF 组件
+
+结构化 PDF 处理使用 pdf-lib 1.17.1、@pdf-lib/standard-fonts 1.0.0、@pdf-lib/upng 1.0.1、pako 1.0.10 与 1.0.11、tslib 1.11.1。完整的组件许可在本应用的 PDF 组件声明中提供。源码包保留 Adobe 的字体度量说明及各文件中的原始声明。
+https://github.com/Hopding/pdf-lib/tree/4beebbef7a261ed0be089bb1d63a5b6e28cc488a
+
+tslib 1.11.1
+Copyright (c) Microsoft Corporation. All rights reserved.
+Licensed under the Apache License, Version 2.0.
+https://www.apache.org/licenses/LICENSE-2.0
+
+pako 的 zlib 源文件保留原作者声明
+(C) 1995-2013 Jean-loup Gailly and Mark Adler
+(C) 2014-2017 Vitaly Puzrin and Andrey Tupitsin
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.

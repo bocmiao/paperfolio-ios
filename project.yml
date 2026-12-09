@@ -62,6 +62,8 @@ targets:
       base:
         PRODUCT_NAME: Paperfolio
         PRODUCT_MODULE_NAME: Paperfolio
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Config/Paperfolio.entitlements
+        PAPERFOLIO_SOURCE_REVISION: main
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID_PREFIX}
         INFOPLIST_KEY_CFBundleDisplayName: 纸序扫描
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -74,6 +76,7 @@ targets:
       path: FlatlyApp/Info.plist
       properties:
         CFBundleDisplayName: 纸序扫描
+        PaperfolioSourceRevision: $(PAPERFOLIO_SOURCE_REVISION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: en

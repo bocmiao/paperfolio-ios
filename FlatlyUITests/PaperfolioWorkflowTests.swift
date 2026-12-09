@@ -276,9 +276,66 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let backup = app.buttons["library.empty.backup"]
         reveal(backup, in: app)
         backup.tap()
-        XCTAssertTrue(app.buttons["archive.connectCloud"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["创建完整备份"].waitForExistence(timeout: 8))
+        let automatic = app.switches["archive.iCloud"].firstMatch
+        func expectAutomatic(_ expected: String) {
+            let ready = NSPredicate(format: "exists == true AND enabled == true AND value == %@", expected)
+            let observation = XCTNSPredicateExpectation(predicate: ready, object: automatic)
+            XCTAssertEqual(XCTWaiter.wait(for: [observation], timeout: 15), .completed)
+        }
+        func flipAutomatic() {
+            let control = automatic.switches.firstMatch
+            (control.exists && control.isHittable ? control : automatic).tap()
+        }
+        expectAutomatic("1")
+        XCTAssertFalse(app.buttons["archive.connectCloud"].exists)
+        let wifi = app.switches["archive.iCloud.wifiOnly"].firstMatch
+        XCTAssertTrue(wifi.waitForExistence(timeout: 8))
         capture(app, name: "02-备份恢复")
+        let previousWiFi = wifi.value as? String
+        let wifiControl = wifi.switches.firstMatch
+        (wifiControl.exists && wifiControl.isHittable ? wifiControl : wifi).tap()
+        XCTAssertNotEqual(wifi.value as? String, previousWiFi)
+        flipAutomatic()
+        expectAutomatic("0")
+        XCTAssertFalse(wifi.exists)
+        let refresh = app.descendants(matching: .any).matching(identifier: "archive.iCloud.refresh").firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 8), "Turning off new backups must not hide history.")
+        flipAutomatic()
+        expectAutomatic("1")
+        XCTAssertTrue(wifi.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(wifi.value as? String, previousWiFi)
+        reveal(app.buttons["archive.manual.create"], in: app)
+        XCTAssertTrue(app.buttons["archive.manual.restore"].exists)
+        let advanced = app.buttons["archive.advanced"]
+        reveal(advanced, in: app)
+        advanced.tap()
+        reveal(app.buttons["archive.connectCloud"], in: app)
+        capture(app, name: "27-自选文件夹备份")
+    }
+
+    @MainActor func testBundledOpenSourceNoticesAreReadableWithoutOpeningGitHub() {
+        let app = launch(samples: false)
+        let settings = app.buttons["settings.button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        func element(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        XCTAssertTrue(element("settings.backup").waitForExistence(timeout: 10))
+        let licenses = element("settings.licenses")
+        reveal(licenses, in: app)
+        licenses.tap()
+        let source = element("licenses.source")
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        capture(app, name: "28-开源许可")
+        for key in ["thirdParty", "agpl", "pdf"] {
+            let row = element("licenses." + key)
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+            XCTAssertTrue(element("licenses.text").waitForExistence(timeout: 10), "Missing bundled notice for \(key)")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(source.waitForExistence(timeout: 8))
+        }
     }
 
     @MainActor private func firstSampleCard(in app: XCUIApplication) -> XCUIElement {

@@ -3441,24 +3441,1388 @@
         }
       }
     },
-    "Everything is processed on your device. Offscan never connects to the internet.": {
+    "扫描、图像增强和文字识别在设备上完成。": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanning, image enhancement and text recognition run on your device."
+          }
+        },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skanowanie i OCR odbywają się na urządzeniu. Połączenie WebDAV jest uruchamiane na Twoje polecenie."
+            "value": "Skanowanie, poprawianie obrazu i rozpoznawanie tekstu odbywają się na urządzeniu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫描和识字在本机完成。WebDAV 仅在你主动列出、下载或上传文件时连接。"
+            "value": "扫描、图像增强和文字识别在设备上完成。"
           }
-        },
+        }
+      }
+    },
+    "备份与恢复": {
+      "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scanning and OCR run on your device. The app connects to a WebDAV server only when you use a transfer action."
+            "value": "Backup and Restore"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopie zapasowe i odtwarzanie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备份与恢复"
+          }
+        }
+      }
+    },
+    "启用 iCloud 备份后，原图、编辑结果和已有文字等资料会保存到你的 iCloud。仅在你主动操作时连接 WebDAV 或 Paperless-ngx。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When iCloud backup is on, originals, edited pages and existing text are saved to your iCloud. WebDAV and Paperless-ngx connect only when you request a transfer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Po włączeniu kopii w iCloud oryginały, zmienione strony i zapisany tekst trafiają do Twojego iCloud. Połączenia z WebDAV i Paperless-ngx są nawiązywane tylko na Twoje żądanie."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用 iCloud 备份后，原图、编辑结果和已有文字等资料会保存到你的 iCloud。仅在你主动操作时连接 WebDAV 或 Paperless-ngx。"
+          }
+        }
+      }
+    },
+    "按最长边保留像素，小图保持原尺寸。拍摄、相册和文件导入共用这个选项。纸序相机保留原色，增强可在编辑时选择。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sets the longest edge for scans and imports. Smaller images keep their size. Paperfolio preserves the original colors until you choose a filter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Długość dłuższej krawędzi dla skanów i importu. Mniejsze obrazy zachowują rozmiar. Paperfolio zachowuje oryginalne kolory do czasu wybrania filtra."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按最长边保留像素，小图保持原尺寸。拍摄、相册和文件导入共用这个选项。纸序相机保留原色，增强可在编辑时选择。"
+          }
+        }
+      }
+    },
+    "导入图片时逐页确认裁边": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review each crop when importing images"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdzaj kadrowanie przy imporcie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入图片时逐页确认裁边"
+          }
+        }
+      }
+    },
+    "拍摄完成后会进入页面调整。从资料库导入图片时，开启此项可逐页检查，关闭后会自动采用可靠边缘。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scans always open for review. Turn this on to review imported images page by page, or leave it off to accept reliably detected edges."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Po skanowaniu zawsze można sprawdzić strony. Włącz tę opcję, aby sprawdzać każdą importowaną stronę, lub wyłącz, aby automatycznie stosować wiarygodne krawędzie."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍摄完成后会进入页面调整。从资料库导入图片时，开启此项可逐页检查，关闭后会自动采用可靠边缘。"
+          }
+        }
+      }
+    },
+    "文字提取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text recognition"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozpoznawanie tekstu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字提取"
+          }
+        }
+      }
+    },
+    "按需手动提取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On request"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na żądanie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需手动提取"
+          }
+        }
+      }
+    },
+    "拍摄、导入和导出图片 PDF 都不会启动文字提取。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanning, importing and exporting image-only PDFs do not start text recognition."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skanowanie, import i eksport obrazowych PDF-ów nie uruchamiają rozpoznawania tekstu."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍摄、导入和导出图片 PDF 都不会启动文字提取。"
+          }
+        }
+      }
+    },
+    "开源许可": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Source Licenses"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licencje open source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源许可"
+          }
+        }
+      }
+    },
+    "在 GitHub 查看源码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View source on GitHub"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zobacz kod na GitHubie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 查看源码"
+          }
+        }
+      }
+    },
+    "项目源码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source code"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kod źródłowy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目源码"
+          }
+        }
+      }
+    },
+    "第三方声明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-party notices"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informacje o oprogramowaniu zewnętrznym"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方声明"
+          }
+        }
+      }
+    },
+    "PDF 组件许可": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF component licenses"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Licencje składników PDF"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 组件许可"
+          }
+        }
+      }
+    },
+    "无法读取许可文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the license file"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się odczytać licencji"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取许可文件"
+          }
+        }
+      }
+    },
+    "允许备份现有资料？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up your existing documents?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utworzyć kopię istniejących dokumentów?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许备份现有资料？"
+          }
+        }
+      }
+    },
+    "确认并开启": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm and Enable"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Potwierdź i włącz"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认并开启"
+          }
+        }
+      }
+    },
+    "仅保存在本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep on This Device Only"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zachowaj tylko na tym urządzeniu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅保存在本机"
+          }
+        }
+      }
+    },
+    "原图、编辑结果、已有文字和材料清单会上传到此设备当前登录的 iCloud 账户。请先确认账户正确。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originals, edited pages, existing text and document checklists will be uploaded to the iCloud account signed in on this device. Check that it is the right account."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oryginały, zmienione strony, zapisany tekst i listy dokumentów trafią na konto iCloud zalogowane na tym urządzeniu. Sprawdź, czy to właściwe konto."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原图、编辑结果、已有文字和材料清单会上传到此设备当前登录的 iCloud 账户。请先确认账户正确。"
+          }
+        }
+      }
+    },
+    "恢复这份备份？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore this backup?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odtworzyć tę kopię?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复这份备份？"
+          }
+        }
+      }
+    },
+    "确认恢复": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odtwórz"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认恢复"
+          }
+        }
+      }
+    },
+    "%@ · %@ · %lld 份文档。只恢复缺少的文档，已有和最近删除的文档不会被覆盖。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %@ · Documents: %lld. Only missing documents will be restored. Existing and recently deleted documents are left untouched."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %@ · Liczba dokumentów: %lld. Zostaną odtworzone tylko brakujące dokumenty. Istniejące i ostatnio usunięte pozostaną bez zmian."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %@ · %lld 份文档。只恢复缺少的文档，已有和最近删除的文档不会被覆盖。"
+          }
+        }
+      }
+    },
+    "从「%@」恢复缺少的文档，已有和最近删除的文档不会被覆盖。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore missing documents from “%@”. Existing and recently deleted documents are left untouched."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odtwórz brakujące dokumenty z folderu „%@”. Istniejące i ostatnio usunięte dokumenty pozostaną bez zmian."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从「%@」恢复缺少的文档，已有和最近删除的文档不会被覆盖。"
+          }
+        }
+      }
+    },
+    "iCloud 自动备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic iCloud Backup"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatyczna kopia w iCloud"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 自动备份"
+          }
+        }
+      }
+    },
+    "开启前请确认当前 iCloud 账户。确认前不会上传现有资料。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your iCloud account before enabling backup. Existing documents will wait for your confirmation."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przed włączeniem sprawdź konto iCloud. Istniejące dokumenty nie zostaną wysłane przed potwierdzeniem."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启前请确认当前 iCloud 账户。确认前不会上传现有资料。"
+          }
+        }
+      }
+    },
+    "本机上次成功备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last successful backup from this device"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatnia udana kopia z tego urządzenia"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机上次成功备份"
+          }
+        }
+      }
+    },
+    "尚未确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed yet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeszcze nie potwierdzono"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未确认"
+          }
+        }
+      }
+    },
+    "最近一份已上传备份的大小": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest uploaded backup size"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozmiar ostatniej wysłanej kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一份已上传备份的大小"
+          }
+        }
+      }
+    },
+    "仅在无线局域网下发起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start only on Wi-Fi"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozpoczynaj tylko przez Wi-Fi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在无线局域网下发起"
+          }
+        }
+      }
+    },
+    "重试备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Backup"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ponów tworzenie kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试备份"
+          }
+        }
+      }
+    },
+    "立即备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back Up Now"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utwórz kopię teraz"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即备份"
+          }
+        }
+      }
+    },
+    "资料有变化时自动备份到你的 iCloud。关闭不会删除已有备份，也不影响下方的自选文件夹备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes are backed up to your iCloud automatically. Turning this off keeps existing backups and leaves custom folder backups unchanged."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zmiany są automatycznie zapisywane w Twoim iCloud. Wyłączenie pozostawia istniejące kopie i ustawienia kopii w osobnym folderze."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "资料有变化时自动备份到你的 iCloud。关闭不会删除已有备份，也不影响下方的自选文件夹备份。"
+          }
+        }
+      }
+    },
+    "无线局域网限制仅适用于应用发起自动写入。手动备份不受限制，实际网络传输由 iCloud 调度。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi only limits when the app starts an automatic backup. Manual backups are unrestricted. iCloud decides when the files transfer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ograniczenie Wi-Fi dotyczy tylko rozpoczęcia automatycznej kopii. Ręczne kopie nie mają tego ograniczenia. iCloud decyduje o czasie przesyłania."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无线局域网限制仅适用于应用发起自动写入。手动备份不受限制，实际网络传输由 iCloud 调度。"
+          }
+        }
+      }
+    },
+    "尚未发现备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No backups found yet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znaleziono jeszcze kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未发现备份"
+          }
+        }
+      }
+    },
+    "收起历史备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Fewer Backups"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż mniej kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起历史备份"
+          }
+        }
+      }
+    },
+    "查看全部备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All Backups"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż wszystkie kopie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看全部备份"
+          }
+        }
+      }
+    },
+    "iCloud 备份记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Backup History"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Historia kopii w iCloud"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 备份记录"
+          }
+        }
+      }
+    },
+    "刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odśwież"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新"
+          }
+        }
+      }
+    },
+    "轻点一份备份查看恢复确认。不同备份可能共享文件，单份大小之和不等于 iCloud 实际占用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a backup to review it before restoring. Backups may share files, so adding their sizes does not give the total storage used in iCloud."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij kopię, aby ją sprawdzić przed odtworzeniem. Kopie mogą współdzielić pliki, więc suma rozmiarów nie odpowiada miejscu zajętemu w iCloud."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点一份备份查看恢复确认。不同备份可能共享文件，单份大小之和不等于 iCloud 实际占用。"
+          }
+        }
+      }
+    },
+    "有较新完整备份后，清理本机超过 30 天的旧版本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once a newer complete backup is available, backups from this device older than 30 days are removed."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Po utworzeniu nowszej pełnej kopii usuwane są kopie z tego urządzenia starsze niż 30 dni."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有较新完整备份后，清理本机超过 30 天的旧版本。"
+          }
+        }
+      }
+    },
+    "%lld 份文档 · %lld 页 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents: %lld · Pages: %lld · %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dokumenty: %lld · Strony: %lld · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 份文档 · %lld 页 · %@"
+          }
+        }
+      }
+    },
+    "已上传": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uploaded"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wysłano"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已上传"
+          }
+        }
+      }
+    },
+    "等待 iCloud 确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for iCloud confirmation"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oczekiwanie na potwierdzenie iCloud"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 iCloud 确认"
+          }
+        }
+      }
+    },
+    "校验并恢复缺少的文档": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify and restore missing documents"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdź i odtwórz brakujące dokumenty"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校验并恢复缺少的文档"
+          }
+        }
+      }
+    },
+    "创建完整备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Full Backup"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utwórz pełną kopię"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建完整备份"
+          }
+        }
+      }
+    },
+    "选择纸序备份文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a Paperfolio backup folder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz folder kopii Paperfolio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择纸序备份文件夹"
+          }
+        }
+      }
+    },
+    "正在校验并恢复…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying and restoring…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdzanie i odtwarzanie…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在校验并恢复…"
+          }
+        }
+      }
+    },
+    "正在写入备份…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing backup…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zapisywanie kopii…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在写入备份…"
+          }
+        }
+      }
+    },
+    "手动另存与恢复": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Backup and Restore"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ręczne kopie i odtwarzanie"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动另存与恢复"
+          }
+        }
+      }
+    },
+    "每次另存一份独立备份，含原始资料。请选择可信位置。恢复前会逐文件校验。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each manual backup is a separate copy that includes originals. Choose a trusted location. Each file is verified before restore."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Każda ręczna kopia zawiera oryginały. Wybierz zaufaną lokalizację. Przed odtworzeniem sprawdzany jest każdy plik."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次另存一份独立备份，含原始资料。请选择可信位置。恢复前会逐文件校验。"
+          }
+        }
+      }
+    },
+    "自选文件夹备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Folder Backup"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopia w wybranym folderze"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自选文件夹备份"
+          }
+        }
+      }
+    },
+    "已开启": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włączono"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启"
+          }
+        }
+      }
+    },
+    "已暂停": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wstrzymano"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂停"
+          }
+        }
+      }
+    },
+    "自动写入文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically back up to this folder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatycznie zapisuj kopię w folderze"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动写入文件夹"
+          }
+        }
+      }
+    },
+    "备份文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup folder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备份文件夹"
+          }
+        }
+      }
+    },
+    "上次写入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last written"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatni zapis"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次写入"
+          }
+        }
+      }
+    },
+    "立即写入文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back Up to Folder Now"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zapisz teraz w folderze"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即写入文件夹"
+          }
+        }
+      }
+    },
+    "更换备份文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Backup Folder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zmień folder kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换备份文件夹"
+          }
+        }
+      }
+    },
+    "保留原文件，另建自动备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep originals and create a new backup"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zachowaj pliki i utwórz nową kopię"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留原文件，另建自动备份"
+          }
+        }
+      }
+    },
+    "选择备份文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Backup Folder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz folder kopii"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择备份文件夹"
+          }
+        }
+      }
+    },
+    "可另外写入「文件」中的指定目录。此处的写入时间只代表保存到该目录，云盘同步进度请在「文件」中查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can also back up to a folder in Files. The timestamp confirms a folder write only. Check Files for cloud sync progress."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Możesz też zapisywać kopię w folderze w aplikacji Pliki. Czas odnosi się do zapisu w folderze. Postęp synchronizacji sprawdzisz w aplikacji Pliki."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可另外写入「文件」中的指定目录。此处的写入时间只代表保存到该目录，云盘同步进度请在「文件」中查看。"
+          }
+        }
+      }
+    },
+    "已恢复 %lld 份文档，跳过 %lld 份已有文档。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents restored: %lld. Existing documents skipped: %lld."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odtworzone dokumenty: %lld. Pominięte istniejące: %lld."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢复 %lld 份文档，跳过 %lld 份已有文档。"
+          }
+        }
+      }
+    },
+    "已备份 %lld 份文档至 %@。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents backed up: %lld. Folder: %@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dokumenty w kopii: %lld. Folder: %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已备份 %lld 份文档至 %@。"
           }
         }
       }

@@ -24,7 +24,8 @@ xcodegen generate --spec project.archive.yml
 xcodebuild archive -project Paperfolio.xcodeproj -scheme FlatlyApp -configuration Release \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$RUNNER_TEMP/device" -archivePath "$archive" \
-    CURRENT_PROJECT_VERSION="$SHIP_BUILD" COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/ship-archive.log" 2>&1 || {
+    CURRENT_PROJECT_VERSION="$SHIP_BUILD" PAPERFOLIO_SOURCE_REVISION="$GITHUB_SHA" \
+    COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/ship-archive.log" 2>&1 || {
     grep -E 'error:|ARCHIVE FAILED' "$RUNNER_TEMP/ship-archive.log" | tail -40 || true
     exit 1
 }
@@ -41,6 +42,19 @@ import hashlib, json, os, plistlib, subprocess, sys
 from pathlib import Path
 info_path = Path(sys.argv[1])
 meta = plistlib.loads(info_path.read_bytes())
+signed = plistlib.loads(subprocess.check_output(
+    ["/usr/bin/codesign", "-d", "--entitlements", ":-", str(info_path.parent)], stderr=subprocess.DEVNULL))
+for setting in ("com.apple.developer.icloud-container-identifiers",
+                "com.apple.developer.ubiquity-container-identifiers"):
+    if signed.get(setting) != ["iCloud." + os.environ["BUNDLE_ID_PREFIX"]]:
+        raise SystemExit("Expected a single app-specific iCloud container")
+if signed.get("com.apple.developer.icloud-services") != ["CloudDocuments"]:
+    raise SystemExit("Signed app must enable only iCloud Documents")
+if meta.get("PaperfolioSourceRevision") != os.environ["GITHUB_SHA"]:
+    raise SystemExit("Release must identify its exact corresponding source")
+for source, resource in (("LICENSE", "AGPL-3.0.txt"), ("FlatlyApp/Resources/ThirdPartyNotices.txt", "ThirdPartyNotices.txt")):
+    if Path(source).read_bytes() != (info_path.parent / resource).read_bytes():
+        raise SystemExit("Missing or unexpected license resource")
 profile = plistlib.loads(subprocess.check_output(
     ["/usr/bin/security", "cms", "-D", "-i", str(info_path.with_name("embedded.mobileprovision"))]))
 if (profile["UUID"], profile["Name"]) != (os.environ["PROFILE_UUID"], os.environ["PROFILE_NAME"]):

@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "pdfLibVersion": "1.17.1",
+  "packagedJS": "0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e3bc694f",
+  "sourceZipSHA256": "2b8cee0bcb5eac5830e4e8cbe94effc747dbd171decae80fe114c236efde6cf8",
+  "inputs": {
+    "pdf-lib.tgz": {
+      "url": "https://registry.npmjs.org/pdf-lib/-/pdf-lib-1.17.1.tgz",
+      "sha256": "a7cc1eaf12e41e612a7be581162a63b18118aefc01e90f6a1f35347b1f324a1c",
+      "integrity": "sha512-V/mpyJAoTsN4cnP31vc0wfNA1+p20evqqnap0KLoRUN0Yk/p3wN52DOEsL4oBFcLdb76hlpKPtzJIgo67j/XLw==",
+      "commit": "4beebbef7a261ed0be089bb1d63a5b6e28cc488a"
+    },
+    "pdf-tsconfig.json": {
+      "url": "https://raw.githubusercontent.com/Hopding/pdf-lib/4beebbef7a261ed0be089bb1d63a5b6e28cc488a/tsconfig.json",
+      "sha256": "4764a9d528beaaf0a476e0adcb054964ebb81ef14d3f74dbb3b409520b6db0ad"
+    },
+    "pdf-rollup.config.js": {
+      "url": "https://raw.githubusercontent.com/Hopding/pdf-lib/4beebbef7a261ed0be089bb1d63a5b6e28cc488a/rollup.config.js",
+      "sha256": "4952bcd5a549dee3b45ddd2cbedb086a438dd74eecd9b3a36ed1cba38b11ed31"
+    },
+    "fonts-src.tgz": {
+      "url": "https://codeload.github.com/Hopding/standard-fonts/tar.gz/41a6440267de5456042c7bcbac5ec65065e2ef69",
+      "sha256": "182feb39e334f2ec48e34909a391a4376365bac11fc307a1ae1dcff4979c2e91",
+      "commit": "41a6440267de5456042c7bcbac5ec65065e2ef69",
+      "name": "@pdf-lib/standard-fonts",
+      "version": "1.0.0",
+      "integrity": "sha512-hU30BK9IUN/su0Mn9VdlVKsWBS6GyhVfqjwl1FjZN4TxP6cCw0jP2w7V3Hf5uX7M0AZJ16vey9yE0ny7Sa59ZA=="
+    },
+    "upng-src.tgz": {
+      "url": "https://codeload.github.com/Hopding/upng/tar.gz/df6ab9a667a019e41c99f98832c29c8e7b356a89",
+      "sha256": "d41785ff72718251c6601340aff17d96cd09ed74d49dc1db1f9fd56684dbc182",
+      "commit": "df6ab9a667a019e41c99f98832c29c8e7b356a89",
+      "name": "@pdf-lib/upng",
+      "version": "1.0.1",
+      "integrity": "sha512-dQK2FUMQtowVP00mtIksrlZhdFXQZPC+taih1q4CvPZ5vqdxR/LKBaFg0oAfzd1GlHZXXSPdQfzQnt+ViGvEIQ=="
+    },
+    "pako10-src.tgz": {
+      "url": "https://codeload.github.com/nodeca/pako/tar.gz/69798959ca01d40bc692d4fe9c54b9d23a4994bf",
+      "sha256": "ad1f56a6b73543ffe8e5eb2d087c71abd2a85fd2322cd49755986227dba49c52",
+      "commit": "69798959ca01d40bc692d4fe9c54b9d23a4994bf",
+      "name": "pako",
+      "version": "1.0.10",
+      "integrity": "sha512-0DTvPVU3ed8+HNXOu5Bs+o//Mbdj9VNQMUOe9oKCwh8l0GNwpTDMKCWbRjgtD291AWnkAgkqA/LOnQS8AmS1tw=="
+    },
+    "pako11-src.tgz": {
+      "url": "https://codeload.github.com/nodeca/pako/tar.gz/a718e4f6e5ce87b0964d8f84541d92a23263365b",
+      "sha256": "b0d4e301579b9b16db77343431a63a7f948e06052aff3622908c7ce41a766bab",
+      "commit": "a718e4f6e5ce87b0964d8f84541d92a23263365b",
+      "name": "pako",
+      "version": "1.0.11",
+      "integrity": "sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw=="
+    },
+    "tslib-src.tgz": {
+      "url": "https://codeload.github.com/microsoft/tslib/tar.gz/c1f87f79190d61e1e4ca24af03894771cdf1aef9",
+      "sha256": "1d63745d9cac7833f76c839cd942248903ecb4f7ceefb97672cf1e777848d013",
+      "commit": "c1f87f79190d61e1e4ca24af03894771cdf1aef9",
+      "name": "tslib",
+      "version": "1.11.1",
+      "integrity": "sha512-aZW88SY8kQbU7gpV19lN24LtXh/yD4ZZg6qieAJDDg+YBsJcSmLGK9QpnUjAKVG/xefmvJGd1WUmfpT/g6AJGA=="
+    }
+  }
+}
