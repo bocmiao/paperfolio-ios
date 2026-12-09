@@ -9,6 +9,13 @@ enum StrokeBinarizer {
         // Rolling column sums keep scratch space proportional to the row width.
         // The radius covers a few strokes, not an entire paragraph.
         let radius = max(5, min(19, max(width, height) / 225))
+        // A wider window distinguishes isolated paper relief from a patch of
+        // interleaved strokes. Track only the initial broad-ink decisions.
+        let supportRadius = radius * 3
+        var counts = [Int](repeating: 0, count: width)
+        for y in 0..<min(supportRadius, height) {
+            for x in 0..<width where mask[y * width + x] < 128 { counts[x] += 1 }
+        }
         var sums = [Int](repeating: 0, count: width)
         var squares = sums
         for y in 0..<min(radius, height) {
@@ -23,15 +30,24 @@ enum StrokeBinarizer {
             if y.isMultiple(of: 32) { try Task.checkCancellation() }
             let enter = (y + radius) * width, leave = (y - radius - 1) * width
             let rows = min(height, y + radius + 1) - max(0, y - radius)
+            let ahead = (y + supportRadius) * width, behind = (y - supportRadius - 1) * width
+            let supportRows = min(height, y + supportRadius + 1) - max(0, y - supportRadius)
             for x in 0..<width {
+                // Unvisited rows still contain bilevel pixels, visited rows contain seed classes.
+                if ahead < mask.count && mask[ahead + x] < 128 { counts[x] += 1 }
+                if behind >= 0 && mask[behind + x] == 3 { counts[x] -= 1 }
                 let a = enter < luma.count ? Int(luma[enter + x]) : 0
                 let b = leave >= 0 ? Int(luma[leave + x]) : 0
                 sums[x] += a - b
                 squares[x] += a * a - b * b
             }
+            var ink = counts.prefix(supportRadius).reduce(0, +)
             var total = 0, total2 = 0
             for x in 0..<min(radius, width) { total += sums[x]; total2 += squares[x] }
             for x in 0..<width {
+                let right = x + supportRadius, left = x - supportRadius - 1
+                if right < width { ink += counts[right] }
+                if left >= 0 { ink -= counts[left] }
                 let high = x + radius, low = x - radius - 1
                 if high < width { total += sums[high]; total2 += squares[high] }
                 if low >= 0 { total -= sums[low]; total2 -= squares[low] }
@@ -50,7 +66,15 @@ enum StrokeBinarizer {
                 // more sensitive threshold, including faint narrow connectors.
                 let relief = max(0, min(1, (mean * 0.095 - sd) / max(1, mean * 0.06)))
                 let strong = max(5.8, mean * (0.13 + 0.048 * relief)) - min(2.4, sd * 0.13)
-                mask[i] = delta >= strong ? 2 : 1
+                guard delta >= strong else { mask[i] = 1; continue }
+                let area = (min(width, right + 1) - max(0, left + 1)) * supportRows
+                let sparse = ink * 30 < area
+                if sparse && delta < strong + mean * 0.125
+                    && !thinStroke(luma, at: i, row: width, x: x, y: y, height: height) {
+                    mask[i] = 1
+                } else {
+                    mask[i] = 2
+                }
             }
         }
 
@@ -92,6 +116,16 @@ enum StrokeBinarizer {
             }
         }
         for i in mask.indices { mask[i] = mask[i] >= 4 ? 0 : 255 }
+    }
+
+    private static func thinStroke(_ gray: [UInt8], at i: Int, row: Int, x: Int, y: Int, height: Int) -> Bool {
+        let center = Int(gray[i])
+        let contrast = max(6, center / 8)
+        func ridge(_ step: Int) -> Bool {
+            min(Int(gray[i - step]), Int(gray[i + step])) >= center + contrast
+        }
+        let sx = x >= 1 && x + 1 < row, sy = y >= 1 && y + 1 < height
+        return sx && ridge(1) || sy && ridge(row) || sx && sy && (ridge(row - 1) || ridge(row + 1))
     }
 
     // A steep cast shadow raises the local mean on its dark side. Require a

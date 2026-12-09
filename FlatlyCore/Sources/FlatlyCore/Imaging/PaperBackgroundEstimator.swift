@@ -198,7 +198,7 @@ struct PaperBackgroundEstimator: Sendable {
         }
         let broadCast = total > n / 12 && dim > n / 80 && midtone > n / 80
         if broadCast {
-            let coherence = Self.gaussianApprox(cool, width: width, height: height, sigma: 2.4)
+            let coherence = Self.coverage(cool, width: width, height: height, sigma: 2.4)
             for i in 0..<n { cool[i] *= Self.ramp(coherence[i], from: 0.18, to: 0.50) }
         }
 
@@ -253,7 +253,7 @@ struct PaperBackgroundEstimator: Sendable {
 
         // Recover the sharp illumination transition that a broad blur cannot represent.
         // Use relative luminance so the same threshold works in both dim and bright regions.
-        let local = Self.gaussianApprox(localPaper, width: width, height: height, sigma: 1.4)
+        let local = Self.coverage(localPaper, width: width, height: height, sigma: 1.4)
 
         var out = [Float](repeating: 1, count: n * 4)
         for i in 0..<n {
@@ -303,6 +303,16 @@ struct PaperBackgroundEstimator: Sendable {
     /// 0 below `a`, 1 above `b`, linear in between.
     static func ramp(_ x: Double, from a: Double, to b: Double) -> Double {
         min(1, max(0, (x - a) / (b - a)))
+    }
+
+    /// A corner has fewer neighbours, not less paper. Divide out the zero
+    /// padding of the blur so an open shadow can be removed all the way to
+    /// the edge of the scan instead of leaving a narrow coloured frame.
+    static func coverage(_ v: [Double], width: Int, height: Int, sigma: Double) -> [Double] {
+        var result = gaussianApprox(v, width: width, height: height, sigma: sigma)
+        let mask = gaussianApprox([Double](repeating: 1, count: v.count), width: width, height: height, sigma: sigma)
+        for i in result.indices { result[i] /= max(1e-8, mask[i]) }
+        return result
     }
 
     /// Separable square max filter (window clipped at the borders).

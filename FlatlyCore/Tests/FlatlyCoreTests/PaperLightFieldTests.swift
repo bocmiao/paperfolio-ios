@@ -25,6 +25,7 @@ struct PaperLightFieldTests {
         let result = estimator.estimateGrid(page, width: w, height: h)
         #expect(abs(result[(64 * w + 110)*4] - 0.08) < 0.025)
         #expect(abs(result[(96 * w + 110)*4] - 0.224) < 0.025)
+        #expect(abs(result[(w * h - 1)*4] - 0.224) < 0.025)
     }
 
     @Test func refinesFoldAndPenumbraButPreservesInkPanelsAndColour() throws {

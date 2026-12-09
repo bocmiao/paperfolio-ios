@@ -3,6 +3,21 @@ import Testing
 @testable import FlatlyCore
 
 struct StrokeBinarizerTests {
+    @Test func sparseReliefDoesNotTurnIntoInkButNarrowRuleSurvives() throws {
+        let width = 105, height = 89
+        var light = [UInt8](repeating: 230, count: width * height)
+        var mask = [UInt8](repeating: 255, count: light.count)
+        for y in 0..<height {
+            for (i, gray) in [215, 194, 174, 174, 194, 215].enumerated() {
+                light[y * width + 20 + i] = UInt8(gray)
+            }
+            light[y * width + 79] = 184
+        }
+        try StrokeBinarizer.apply(luma: light, mask: &mask, width: width, height: height)
+        #expect((0..<height).allSatisfy { mask[$0 * width + 79] == 0 })
+        #expect(mask.filter { $0 == 0 }.count == height)
+    }
+
     @Test func weakStrokesCrossAShadowWithoutPrintingTheLightBoundary() throws {
         let w = 211, h = 115
         var source = [UInt8](repeating: 0, count: w * h)
