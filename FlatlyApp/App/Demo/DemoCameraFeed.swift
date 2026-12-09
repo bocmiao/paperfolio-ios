@@ -12,7 +12,7 @@ import FlatlyCore
 ///
 /// The still is a demo letter photographed on a desk (`DemoDeskPhoto`, 1500×2000, upright in
 /// portrait). `DocumentDetector.detectLive` runs on it once (falling back to the sheet's known
-/// corners should Vision find nothing), and ~9 frames a second go through a real
+/// corners when Vision misses the paper or picks the desk), and ~9 frames a second go through a real
 /// `QuadStabilityTracker`, so the normal outline and stability ring appear. It holds one sheet
 /// steady: opting into automatic capture takes exactly one photo. The shutter delivers the still's
 /// JPEG (`photoData`), which `CameraPageQueue` stages with the sheet's known corners
@@ -126,7 +126,10 @@ final class DemoCameraFeed {
         var quad = photo.quad
         if let buffer = pixelBuffer(from: photo.image),
            let detected = try? DocumentDetector().detectLive(in: buffer, orientation: .up),
-           detected.quad.isConvex {
+           detected.quad.isConvex,
+           zip(detected.quad.corners, photo.quad.corners).allSatisfy({ detectedCorner, paperCorner in
+               hypot(detectedCorner.x - paperCorner.x, detectedCorner.y - paperCorner.y) <= 0.10
+           }) {
             quad = detected.quad
         }
         return Still(image: photo.image, jpeg: jpeg, quad: quad)

@@ -219,6 +219,10 @@ struct CaptureBatchReview: View {
                     }
                 }
             }
+            .alert("Discard Scanned Pages?", isPresented: $discarding) {
+                Button("Keep Editing", role: .cancel) {}
+                Button("Discard All Pages", role: .destructive, action: onCancel)
+            }
             .navigationTitle("调整扫描页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -252,11 +256,6 @@ struct CaptureBatchReview: View {
         .confirmationDialog("移除当前扫描页？", isPresented: $deleting, titleVisibility: .visible) {
             Button("移除此页", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("Discard Scanned Pages?", isPresented: $discarding, titleVisibility: .visible) {
-            Button("Discard All Pages", role: .destructive, action: onCancel)
-                .accessibilityIdentifier("scan.review.discard")
-            Button("Keep Editing", role: .cancel) {}
         }
         .alert("无法保存扫描页", isPresented: Binding(get: { draft.error != nil }, set: { if !$0 { draft.error = nil } })) {
             Button("好") { draft.error = nil }

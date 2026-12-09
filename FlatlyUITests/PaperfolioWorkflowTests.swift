@@ -280,7 +280,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         }
         chooseQuality("compact", "1600")
         let mode = app.descendants(matching: .any).matching(identifier: "camera.auto").firstMatch
-        XCTAssertEqual(mode.value as? String, "0")
+        XCTAssertEqual(mode.value as? String, "已关闭")
         let shutter = app.buttons["camera.shutter"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: shutter)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
@@ -341,9 +341,19 @@ extension PaperfolioWorkflowTests {
         let handle = app.descendants(matching: .any).matching(identifier: "corner.topLeft").firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["scan.review.fullFrame"].isEnabled)
-        app.buttons["scan.review.cancel"].tap()
-        app.buttons["scan.review.discard"].tap()
+        let cancel = app.buttons["scan.review.cancel"]
+        let confirmation = app.alerts["放弃已拍页面？"].firstMatch
+        cancel.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        confirmation.buttons.matching(NSPredicate(format: "label == %@", "继续编辑")).firstMatch.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirmation)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed)
+        XCTAssertTrue(handle.isHittable)
+        cancel.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        confirmation.buttons.matching(NSPredicate(format: "label == %@", "放弃所有页面")).firstMatch.tap()
         XCTAssertTrue(app.buttons["library.empty.importPhotos"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "library.documentCard").firstMatch.exists)
     }
 
     @MainActor func testOptInAutomaticShutterTakesOneSteadyPageAndPreviewsBothOriginals() {
@@ -351,22 +361,30 @@ extension PaperfolioWorkflowTests {
         _ = firstSampleCard(in: app)
         let scanner = app.buttons["library.scanButton"]
         scanner.tap()
-        let mode = app.switches["camera.auto"]
+        let mode = app.descendants(matching: .any).matching(identifier: "camera.auto").firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 15))
-        XCTAssertEqual(mode.value as? String, "0")
+        XCTAssertEqual(mode.value as? String, "已关闭")
         let viewfinder = app.descendants(matching: .any).matching(identifier: "camera.viewfinder").firstMatch
         let outlinesPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已检测到文档"), object: viewfinder)
         XCTAssertEqual(XCTWaiter.wait(for: [outlinesPage], timeout: 15), .completed)
         let pages = app.buttons["camera.thumbnail"]
-        func expectPageCount(_ count: Int, within timeout: Double, inverted: Bool = false) {
-            let hasCount = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", String(count)), object: pages)
-            hasCount.isInverted = inverted
-            XCTAssertEqual(XCTWaiter.wait(for: [hasCount], timeout: timeout), .completed)
+        func expectPageCount(_ count: Int, within timeout: Double, stays: Bool = false,
+                             file: StaticString = #filePath, line: UInt = #line) {
+            let expected = "\(count) 页"
+            let predicate = NSPredicate(format: stays ? "value != %@" : "value == %@", expected)
+            let observation = XCTNSPredicateExpectation(predicate: predicate, object: pages)
+            observation.isInverted = stays
+            let outcome = XCTWaiter.wait(for: [observation], timeout: timeout)
+            if outcome != .completed {
+                let hint = app.descendants(matching: .any).matching(identifier: "camera.hint").firstMatch
+                XCTFail("预期\(stays ? "保持" : "达到") \(expected)，实际 \(pages.value ?? "未知")，开关 \(mode.value ?? "未知")，提示 \(hint.exists ? hint.label : "无")", file: file, line: line)
+            }
         }
-        expectPageCount(1, within: 2, inverted: true)
+        expectPageCount(0, within: 5)
+        expectPageCount(0, within: 2, stays: true)
         mode.tap()
         expectPageCount(1, within: 10)
-        expectPageCount(2, within: 3, inverted: true)
+        expectPageCount(1, within: 3, stays: true)
         app.buttons["camera.shutter"].tap()
         expectPageCount(2, within: 10)
         pages.tap()
@@ -382,11 +400,13 @@ extension PaperfolioWorkflowTests {
         XCTAssertTrue(last.waitForExistence(timeout: 10))
         app.buttons["camera.pages.keepScanning"].tap()
         app.buttons["camera.cancel"].tap()
-        app.buttons["camera.discardAll"].tap()
+        let discard = app.alerts["放弃已拍页面？"].buttons["放弃所有页面"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 8))
+        discard.tap()
         XCTAssertTrue(scanner.waitForExistence(timeout: 10))
         scanner.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 10))
-        XCTAssertEqual(mode.value as? String, "1", "拍摄模式应在重开相机后保留。")
+        XCTAssertEqual(mode.value as? String, "已开启", "拍摄模式应在重开相机后保留。")
     }
 
     @MainActor func testOfficeDraftCanBeKeptDiscardedAndSaved() {

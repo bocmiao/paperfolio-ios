@@ -154,9 +154,8 @@ struct DocumentCameraScreen: View {
             if let message = new?.message { announce(message, interrupting: true) }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: controller.captureCount)
-        .confirmationDialog(Text("Discard Scanned Pages?"), isPresented: $isCancelDialogPresented, titleVisibility: .visible) {
+        .alert(Text("Discard Scanned Pages?"), isPresented: $isCancelDialogPresented) {
             Button("Discard All Pages", role: .destructive, action: onCancel)
-                .accessibilityIdentifier("camera.discardAll")
             Button("Keep Scanning", role: .cancel) {}
                 .accessibilityIdentifier("camera.keepScanning")
         }
@@ -404,18 +403,26 @@ struct DocumentCameraScreen: View {
     }
 
     private var autoCaptureToggle: some View {
-        Toggle(isOn: Binding(
-            get: { autoCapture },
-            set: { enabled in
-                controller.setAutoCaptureEnabled(enabled)
-                autoCapture = enabled
+        Button {
+            let enabled = !autoCapture
+            controller.setAutoCaptureEnabled(enabled)
+            autoCapture = enabled
+        } label: {
+            HStack {
+                Label("识别边界后自动拍摄", systemImage: "viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 6)
+                Toggle("", isOn: .constant(autoCapture)).labelsHidden()
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
-        )) {
-            Label("识别边界后自动拍摄", systemImage: "viewfinder")
-                .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .toggleStyle(.switch)
-        .frame(minHeight: 44)
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("识别边界后自动拍摄")
+        .accessibilityValue(autoCapture ? Text("已开启") : Text("已关闭"))
+        .accessibilityAddTraits(.isToggle)
         .accessibilityHint(Text("Takes the photo automatically when the document is held steady."))
         .accessibilityIdentifier("camera.auto")
     }
