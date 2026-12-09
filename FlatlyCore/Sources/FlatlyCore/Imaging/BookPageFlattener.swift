@@ -15,8 +15,9 @@ public struct BookPageFlattener: Sendable {
         let scale = min(1, 980.0 / Double(w), 1200.0 / Double(h))
         let width = Int((Double(w) * scale).rounded()), height = Int((Double(h) * scale).rounded())
         let gray = try preview(image, width: width, height: height)
-        guard let curve = BookLineGeometry.estimate(gray: gray, width: width, height: height) else { return image }
+        let estimate = BookLineGeometry.estimate(gray: gray, width: width, height: height)
         try Task.checkCancellation()
+        guard let curve = estimate else { return image }
         let context = try image.makeRGBAContext(width: w, height: h)
         guard let bytes = context.data else { throw FlatlyCoreError.processingFailed("无法建立书页展平画布") }
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))

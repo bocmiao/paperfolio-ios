@@ -2,6 +2,10 @@ name: Measure scan quality
 on:
   workflow_dispatch:
     inputs:
+      compact:
+        description: Keep balanced PDFs, geometry and crop digests only
+        type: boolean
+        default: false
       collection:
         description: Photo collection and evaluation protocol
         type: choice
@@ -57,6 +61,7 @@ jobs:
         env:
           REFERENCE_BUILD: ${{ inputs.reference }}
           BUILD3: ${{ inputs.build3 }}
+          COMPACT: ${{ inputs.compact }}
         run: |
           set -euo pipefail
           if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi

@@ -286,6 +286,22 @@ actor ScanProcessor {
     @concurrent
     #endif
     nonisolated func preview(pageID: UUID, recipe: PageRenderRecipe, maxDimension: Int = 1200) async throws -> CGImage {
+        if recipe.flattenBook {
+            // Detect on the same cropped page as save. A thumbnail of the full
+            // camera image can otherwise hide the very lines being corrected.
+            let source = try codec.decode(try imageStore.read(for: pageID, kind: .original))
+            try Task.checkCancellation()
+            var geometry = PageRenderRecipe(cropRect: recipe.cropRect, rotation: recipe.rotation, flattenBook: true)
+            geometry.captureQuality = recipe.captureQuality
+            let flat = try renderer.render(source, recipe: geometry)
+            try Task.checkCancellation()
+            let reduced = try ImageTransforms().resized(flat, maxDimension: maxDimension)
+            var colour = recipe
+            colour.cropRect = nil
+            colour.rotation = .none
+            colour.flattenBook = false
+            return try renderer.render(reduced, recipe: colour)
+        }
         let original = try codec.decode(try imageStore.read(for: pageID, kind: .original), maxDimension: maxDimension)
         return try renderer.render(original, recipe: recipe)
     }

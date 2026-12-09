@@ -33,6 +33,7 @@ struct BookLineGeometry: Sendable {
         var slopes = [Offset?](repeating: nil, count: step + 1)
         let mask = inkMask(gray, width: width, height: height)
         for i in 1..<step {
+            if Task.isCancelled { return nil }
             let cx = (i * width) / step
             let left = max(2, cx - halfWidth), right = min(width - 2, cx + halfWidth)
             var samples: [Direction] = []

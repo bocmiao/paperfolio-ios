@@ -177,12 +177,38 @@ struct PaperBackgroundEstimator: Sendable {
         white = (max(white.r / count, 1e-3), max(white.g / count, 1e-3), max(white.b / count, 1e-3))
         let whiteLum = max(1e-3, 0.2126 * white.r + 0.7152 * white.g + 0.0722 * white.b)
 
+        // Daylight shadows may be much bluer than indoor paper. Accept this
+        // second illuminant only over a large area at several light levels,
+        // not from a single cyan header, coloured stamp or marginal note.
+        var cool = [Double](repeating: 0, count: n)
+        var dim = 0, midtone = 0, total = 0
+        for i in 0..<n {
+            let rr = r[i] / white.r, gg = g[i] / white.g, bb = b[i] / white.b
+            let relative = lum[i] / whiteLum
+            guard relative > 0.045, relative < 0.98, bb > gg, gg > rr, bb > 0.01 else { continue }
+            let balance = (gg - rr) / max(0.001, bb - rr)
+            guard balance > 0.16, balance < 0.84 else { continue }
+            let ratio = rr / bb
+            cool[i] = Self.ramp(ratio, from: 0.085, to: 0.16) * (1 - Self.ramp(ratio, from: 0.64, to: 0.77))
+            if cool[i] > 0.75 {
+                total += 1
+                if relative < 0.29 { dim += 1 }
+                if relative > 0.34 { midtone += 1 }
+            }
+        }
+        let broadCast = total > n / 12 && dim > n / 80 && midtone > n / 80
+        if broadCast {
+            let coherence = Self.gaussianApprox(cool, width: width, height: height, sigma: 2.4)
+            for i in 0..<n { cool[i] *= Self.ramp(coherence[i], from: 0.18, to: 0.50) }
+        }
+
         // A shaded half sheet has bright paper on one side. A dark table heading or
         // reverse-print total has paper on opposite sides. Fill only the latter in
         // the illumination model so the actual foreground is never divided by itself.
         let longest = max(width, height)
         let anchors = Self.enclosingPaper(lum, width: width, height: height)
         for (index, anchor) in anchors.enumerated() where anchor != index {
+            if broadCast && cool[index] >= 0.68 { continue }
             r[index] = Double(rgba[anchor * 4])
             g[index] = Double(rgba[anchor * 4 + 1])
             b[index] = Double(rgba[anchor * 4 + 2])
@@ -209,7 +235,8 @@ struct PaperBackgroundEstimator: Sendable {
             // Its interior remains consistent over neighbouring cells. Exclude solid black
             // and coloured areas before letting them influence the local white point.
             let neutral = 1 - Self.ramp(chroma, from: 0.49, to: 0.68)
-            localPaper[i] = neutral * Self.ramp(lum[i] / whiteLum, from: 0.010, to: 0.021)
+            let paperConfidence = broadCast ? max(neutral, cool[i]) : neutral
+            localPaper[i] = paperConfidence * Self.ramp(lum[i] / whiteLum, from: 0.010, to: 0.021)
         }
 
         // Normalised convolution at two scales.

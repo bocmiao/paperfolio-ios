@@ -99,6 +99,12 @@ struct BookLineGeometryTests {
         let output = try flattener.flatten(curled)
         #expect(output !== curled)
         #expect(output.width == width && output.height == height)
+        let sideways = try ImageTransforms().rotate(curled, by: .quarter)
+        let upright = try ImageTransforms().rotate(sideways, by: .threeQuarters)
+        let expected = try flattener.flatten(upright)
+        let result = try PageRenderer().render(sideways, recipe: .init(rotation: .threeQuarters, flattenBook: true))
+        #expect(expected !== upright)
+        #expect(Bitmap(result).bytes == Bitmap(expected).bytes)
     }
     #endif
 

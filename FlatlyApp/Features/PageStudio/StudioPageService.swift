@@ -80,7 +80,8 @@ struct StudioPageService: Sendable {
             return StudioPreview(image: try ImageCodec().decode(data, maxDimension: 1400),
                                  digest: Data(SHA256.hash(data: data)))
         }
-        let image = try await base(page, mode: operation.mode, limit: 1400)
+        let autoBook = operation.mode == .book && operation.automaticCurve && !(page.keepWhole && page.recipe.flattenBook)
+        let image = try await base(page, mode: operation.mode, limit: autoBook ? nil : 1400)
         try Task.checkCancellation()
         switch operation.mode {
         case .worksheet:
@@ -88,8 +89,9 @@ struct StudioPageService: Sendable {
         case .rotate:
             return StudioPreview(image: try ImageTransforms().rotate(image, by: operation.rotation))
         case .book:
-            if operation.automaticCurve {
-                return StudioPreview(image: try PageStudioRenderer().automaticallyFlatten(image, seam: page.keepWhole ? nil : page.seam))
+            if autoBook {
+                let flat = try PageStudioRenderer().automaticallyFlatten(image, seam: page.keepWhole ? nil : page.seam)
+                return StudioPreview(image: try ImageTransforms().resized(flat, maxDimension: 1400))
             }
             if page.keepWhole { return StudioPreview(image: image) }
             return StudioPreview(image: try PageStudioRenderer().flattenSpread(image, seam: page.seam, curvature: operation.curvature))
@@ -105,7 +107,7 @@ struct StudioPageService: Sendable {
         let images: [CGImage]
         switch operation.mode {
         case .book:
-            if operation.automaticCurve {
+            if operation.automaticCurve && !(page.keepWhole && page.recipe.flattenBook) {
                 let leaves = page.keepWhole ? [image] : try renderer.split(image, seam: page.seam, rightFirst: operation.rightFirst)
                 images = try leaves.map { try BookPageFlattener().flatten($0) }
             } else if page.keepWhole {

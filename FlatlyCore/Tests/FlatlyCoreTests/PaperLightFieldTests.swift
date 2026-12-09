@@ -3,6 +3,30 @@ import Testing
 @testable import FlatlyCore
 
 struct PaperLightFieldTests {
+    @Test func distinguishesBroadCoolShadowsFromASingleBluePanel() {
+        let w = 160, h = 120
+        var page = [Float](repeating: 1, count: w * h * 4)
+        func paint(_ range: Range<Int>, rows: Range<Int>, scale: Float) {
+            for y in rows {
+                for x in range {
+                    let pos = (y * w + x) * 4
+                    page[pos] = 0.16 * scale
+                    page[pos+1] = 0.34 * scale
+                    page[pos+2] = 0.62 * scale
+                }
+            }
+        }
+        paint(15..<105, rows: 12..<20, scale: 1)
+        let estimator = PaperBackgroundEstimator()
+        let logo = estimator.estimateGrid(page, width: w, height: h)
+        #expect(logo[(15 * w + 45)*4] > 0.90)
+        paint(60..<w, rows: 38..<80, scale: 0.5)
+        paint(60..<w, rows: 80..<h, scale: 1.4)
+        let result = estimator.estimateGrid(page, width: w, height: h)
+        #expect(abs(result[(64 * w + 110)*4] - 0.08) < 0.025)
+        #expect(abs(result[(96 * w + 110)*4] - 0.224) < 0.025)
+    }
+
     @Test func refinesFoldAndPenumbraButPreservesInkPanelsAndColour() throws {
         let w = 150, h = 65
         var coarse = [Float](repeating: 1, count: w * h * 4)

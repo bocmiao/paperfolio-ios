@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import FlatlyCore
 import Foundation
 
@@ -14,6 +15,7 @@ for photo in files {
 
 func measure(_ photo: URL, results: URL) throws {
     let codec = ImageCodec()
+    let compact = ProcessInfo.processInfo.environment["COMPACT"] == "true"
     let name = photo.deletingPathExtension().lastPathComponent
     let folder = results.appendingPathComponent(name)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -34,9 +36,11 @@ func measure(_ photo: URL, results: URL) throws {
     }
     let upright = name.hasPrefix("cnTurn") ? try ImageTransforms().rotate(corrected, by: .threeQuarters) : corrected
     let original = try codec.jpegData(upright, quality: 0.92)
-    try original.write(to: folder.appendingPathComponent("crop.jpg"))
+    if !compact { try original.write(to: folder.appendingPathComponent("crop.jpg")) }
+    let digest = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
     let metadata: [String: Any] = [
         "method": detection.source.rawValue, "confidence": detection.confidence,
+        "cropSHA256": digest,
         "corners": detection.quad.flippedVertically().corners.map { [$0.x, $0.y] },
         "fullFrameInput": full, "width": upright.width, "height": upright.height,
         "sourceBytes": data.count
@@ -58,7 +62,7 @@ func measure(_ photo: URL, results: URL) throws {
     }
     #endif
     // Separate controls on the same corrected pixels for visual inspection.
-    if name.hasPrefix("shade") || name == "page00411" || name == "invoice_02" {
+    if !compact && (name.hasPrefix("shade") || name == "page00411" || name == "invoice_02") {
         let controls: [(String, WritableKeyPath<PageAdjustments, AdjustmentStrength>)] = [
             ("brightness", \.brightness), ("shadows", \.shadows), ("sharpness", \.sharpness)
         ]
@@ -77,7 +81,7 @@ func measure(_ photo: URL, results: URL) throws {
         #else
         let stored = try codec.processedData(raster, recipe: recipe)
         #endif
-        let levels: [CompressionLevel] = filter == .color && !name.hasPrefix("cn") ? [.low, .medium, .high] : [.medium]
+        let levels: [CompressionLevel] = !compact && filter == .color && !name.hasPrefix("cn") ? [.low, .medium, .high] : [.medium]
         for level in levels {
             let stem = filter.rawValue + "-" + level.rawValue
             #if REFERENCE_BUILD
@@ -89,7 +93,7 @@ func measure(_ photo: URL, results: URL) throws {
             let page = try ExportPage(processedData: stored, compression: level, ocr: nil)
             #endif
             let pdf = try PDFExporter().makePDF(pages: [page], pageSize: .fitToContent, compression: level, title: "Scan")
-            try jpeg.write(to: folder.appendingPathComponent(stem + ".jpg"))
+            if !compact { try jpeg.write(to: folder.appendingPathComponent(stem + ".jpg")) }
             try pdf.write(to: folder.appendingPathComponent(stem + ".pdf"))
             guard let document = CGPDFDocument(folder.appendingPathComponent(stem + ".pdf") as CFURL),
                   document.numberOfPages == 1, document.page(at: 1) != nil else { throw CocoaError(.fileReadCorruptFile) }

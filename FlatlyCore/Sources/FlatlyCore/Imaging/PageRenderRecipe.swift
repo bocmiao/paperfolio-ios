@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// Everything needed to turn a page's stored *original* image into its displayed/exported image.
-/// Rendering order: crop, optional page flattening, filter, manual adjustments, rotation, signature.
+/// Book pages are rotated into reading orientation before fitting curves. Signatures are applied last.
 public struct PageRenderRecipe: Sendable, Hashable, Codable {
     /// Normalised crop rectangle with **top-left** origin, relative to the original. `nil` = no crop.
     public var cropRect: CGRect?

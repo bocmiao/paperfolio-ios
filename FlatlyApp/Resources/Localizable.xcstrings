@@ -719,6 +719,12 @@
         }
       }
     },
+    "此页已有签名。请先移除签名再调整展平，避免签名错位。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remove the signature before changing page flattening to keep it aligned." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "此页已有签名。请先移除签名再调整展平，避免签名错位。" } }
+      }
+    },
     "书页展平": {
       "localizations": {
         "en": {

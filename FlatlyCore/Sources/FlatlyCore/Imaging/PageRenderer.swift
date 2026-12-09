@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// Original → crop → straighten book page → filter → manual adjustments → rotate → signature.
+/// Crop first and sign last. Book pages need their reading orientation before fitting lines.
 public struct PageRenderer: Sendable {
     public init() {}
 
@@ -12,6 +12,7 @@ public struct PageRenderer: Sendable {
             image = try ImageTransforms().crop(image, to: cropRect)
         }
         if recipe.flattenBook {
+            image = try ImageTransforms().rotate(image, by: recipe.rotation)
             image = try BookPageFlattener().flatten(image)
         }
         var settings = recipe.adjustments
@@ -24,7 +25,9 @@ public struct PageRenderer: Sendable {
         if settings != .none {
             image = try adjusted(image, settings: settings)
         }
-        image = try ImageTransforms().rotate(image, by: recipe.rotation)
+        if !recipe.flattenBook {
+            image = try ImageTransforms().rotate(image, by: recipe.rotation)
+        }
         if let signature = recipe.signature {
             image = try SignatureRenderer().composite(signature, onto: image)
         }

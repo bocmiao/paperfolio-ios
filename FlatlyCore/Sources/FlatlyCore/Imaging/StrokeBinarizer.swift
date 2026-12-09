@@ -45,7 +45,11 @@ enum StrokeBinarizer {
                 // Scale the threshold with the paper level. A fixed floor rejects
                 // camera noise in dark regions and the bounded deviation term
                 // gives a small allowance to strokes in dense, high-contrast type.
-                let strong = max(5.8, mean * 0.13) - min(2.4, sd * 0.13)
+                // Sparse, low-contrast relief on bright paper is often a crease.
+                // In a text neighbourhood the stronger variance restores the
+                // more sensitive threshold, including faint narrow connectors.
+                let relief = max(0, min(1, (mean * 0.095 - sd) / max(1, mean * 0.06)))
+                let strong = max(5.8, mean * (0.13 + 0.048 * relief)) - min(2.4, sd * 0.13)
                 mask[i] = delta >= strong ? 2 : 1
             }
         }

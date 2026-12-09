@@ -265,7 +265,7 @@ struct PageAdjustmentSheet: View {
     private var originalColour: PageRenderRecipe {
         var original = draft
         original.filter = .original
-        original.flattenBook = false
+        if draft.signature == nil { original.flattenBook = false }
         original.adjustments = .none
         return original
     }
@@ -484,15 +484,23 @@ struct PageAdjustmentSheet: View {
                 .accessibilityHint("根据弯曲字行自动校正，未检测到时保留原页。")
                 .accessibilityAddTraits(draft.flattenBook ? .isSelected : [])
                 .accessibilityIdentifier("adjustment.book")
+                .disabled(draft.signature != nil)
                 Spacer()
                 Button("恢复原彩") {
-                    draft = originalColour
+                    draft.filter = .original
+                    draft.adjustments = .none
                     compareOriginal = false
                 }
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44)
-                .disabled(draft == originalColour)
+                .disabled(draft.filter == .original && draft.adjustments == .none)
                 .accessibilityIdentifier("adjustment.reset")
+            }
+            if draft.signature != nil {
+                Text("此页已有签名。请先移除签名再调整展平，避免签名错位。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             level("增亮", icon: "sun.max", id: "brightness", selection: $draft.adjustments.brightness)
             Divider()
