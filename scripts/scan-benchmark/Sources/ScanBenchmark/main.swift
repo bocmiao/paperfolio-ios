@@ -1,0 +1,73 @@
+import CoreGraphics
+import FlatlyCore
+import Foundation
+
+// Run on a Mac with two directories as arguments, containing the named input JPEGs and results.
+let inputs = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let results = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let files = try FileManager.default.contentsOfDirectory(at: inputs, includingPropertiesForKeys: nil)
+    .filter { $0.pathExtension == "jpg" }.sorted { $0.path < $1.path }
+guard !files.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
+for photo in files {
+    try autoreleasepool { try measure(photo, results: results) }
+}
+
+func measure(_ photo: URL, results: URL) throws {
+    let codec = ImageCodec()
+    let name = photo.deletingPathExtension().lastPathComponent
+    let folder = results.appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let data = try Data(contentsOf: photo)
+    let preview = try codec.decode(data, maxDimension: 2000)
+    let detection = try DocumentDetector().detect(in: preview)
+    // Shadow close-ups already fill the frame and don't show four paper corners.
+    let quad = name.hasPrefix("shade") ? Quadrilateral.fullFrame : detection.quad
+    let quality = ScanQuality.standard
+    let source = try codec.decode(data, maxDimension: quality.sourceDecodeLimit(pageArea: Double(quad.area)))
+    let corrected: CGImage
+    if quad == .fullFrame {
+        corrected = try ImageTransforms().resized(source, maxDimension: quality.maxPixelDimension)
+    } else {
+        corrected = try PerspectiveCorrector().correct(source, to: quad, focalLength35mm: codec.focalLength35mm(of: data),
+                                                       maxDimension: quality.maxPixelDimension)
+    }
+    let original = try codec.jpegData(corrected, quality: 0.92)
+    try original.write(to: folder.appendingPathComponent("crop.jpg"))
+    let metadata: [String: Any] = [
+        "method": detection.source.rawValue, "confidence": detection.confidence,
+        "corners": detection.quad.flippedVertically().corners.map { [$0.x, $0.y] },
+        "fullFrameInput": name.hasPrefix("shade"), "width": corrected.width, "height": corrected.height,
+        "sourceBytes": data.count
+    ]
+    try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
+        .write(to: folder.appendingPathComponent("scan.json"))
+    // Selecting a filter in the editor reloads the stored corrected original.
+    let edited = try codec.decode(original)
+    for filter in [ScanFilter.color, .blackAndWhite] {
+        let recipe = PageRenderRecipe(filter: filter, captureQuality: quality)
+        let raster = try PageRenderer().render(edited, recipe: recipe)
+        #if REFERENCE_BUILD
+        let stored = try codec.jpegData(raster, quality: 0.9)
+        #else
+        let stored = try codec.processedData(raster, recipe: recipe)
+        #endif
+        let levels: [CompressionLevel] = filter == .color ? [.low, .medium, .high] : [.medium]
+        for level in levels {
+            let stem = filter.rawValue + "-" + level.rawValue
+            #if REFERENCE_BUILD
+            let decoded = try codec.decode(stored, maxDimension: level.exportPixelLimit)
+            let jpeg = try JPEGExporter().makeJPEG(decoded, compression: level)
+            let page = ExportPage(image: decoded, ocr: nil)
+            #else
+            let jpeg = try JPEGExporter().makeJPEG(processedData: stored, compression: level)
+            let page = try ExportPage(processedData: stored, compression: level, ocr: nil)
+            #endif
+            let pdf = try PDFExporter().makePDF(pages: [page], pageSize: .fitToContent, compression: level, title: "Scan")
+            try jpeg.write(to: folder.appendingPathComponent(stem + ".jpg"))
+            try pdf.write(to: folder.appendingPathComponent(stem + ".pdf"))
+            guard let document = CGPDFDocument(folder.appendingPathComponent(stem + ".pdf") as CFURL),
+                  document.numberOfPages == 1, document.page(at: 1) != nil else { throw CocoaError(.fileReadCorruptFile) }
+            print("\(name) \(stem) \(raster.width)x\(raster.height) JPEG \(jpeg.count) PDF \(pdf.count)")
+        }
+    }
+}

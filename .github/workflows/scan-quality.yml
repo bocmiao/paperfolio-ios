@@ -1,0 +1,68 @@
+name: Measure scan quality
+on:
+  workflow_dispatch:
+    inputs:
+      reference:
+        description: Measure the original TestFlight build 2 engine
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  photos:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      FLATLY_SKIP_PENCILKIT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.reference
+        with:
+          ref: 30743f163e7ec88d61bd700d3cd9095916c6e78b
+          path: reference
+          persist-credentials: false
+      - name: Verify the public photo set
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/photos"
+          while IFS=$'\t' read -r name digest url; do
+            file="$RUNNER_TEMP/photos/$name.jpg"
+            curl -fLsS --max-time 60 --retry 3 --user-agent 'PaperfolioBenchmark/1.0 (https://github.com/bocmiao/paperfolio-ios)' "$url" -o "$file"
+            echo "$digest  $file" | shasum -a 256 -c -
+          done < scripts/scan-benchmark/photos.tsv
+      - name: Process and reopen each export on Apple frameworks
+        env:
+          REFERENCE_BUILD: ${{ inputs.reference }}
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
+          xcodebuild -version
+          flags=()
+          if [[ "$REFERENCE_BUILD" == true ]]; then
+            cp -R scripts/scan-benchmark reference/scripts/
+            cd reference
+            flags=(-Xswiftc -DREFERENCE_BUILD)
+          fi
+          swift run -c release --package-path scripts/scan-benchmark "${flags[@]}" ScanBenchmark "$RUNNER_TEMP/photos" "$RUNNER_TEMP/results"
+      - name: Seal the comparison files
+        env:
+          RECIPIENT_CERT: ${{ vars.PAPERFOLIO_ARTIFACT_CERT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$RECIPIENT_CERT" > "$RUNNER_TEMP/recipient.pem"
+          cd "$RUNNER_TEMP/results"
+          /usr/bin/zip -qr "$RUNNER_TEMP/photos.zip" .
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$RUNNER_TEMP/photos.zip" \
+            -out "$RUNNER_TEMP/photos.zip.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-comparison-${{ github.run_id }}
+          path: ${{ runner.temp }}/photos.zip.cms
+          retention-days: 3
+          if-no-files-found: error
