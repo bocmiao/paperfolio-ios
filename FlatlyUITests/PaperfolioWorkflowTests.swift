@@ -412,11 +412,24 @@ final class PaperfolioWorkflowTests: XCTestCase {
 
     @MainActor func testDetailShortcutsAtAccessibilityTextSize() {
         let app = launch(samples: true, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        firstSampleCard(in: app).tap()
+        let card = firstSampleCard(in: app)
+        // A tall row can be only partly visible behind the floating scan bar.
+        // Move its contents clear of both toolbars before opening the document.
+        for _ in 0..<5 {
+            let middle = card.frame.midY
+            let height = app.frame.height
+            if middle > height * 0.22 && middle < height * 0.74 { break }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.54))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: middle >= height * 0.74 ? 0.31 : 0.77))
+            from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        expectUIState(card, NSPredicate(format: "exists == true AND hittable == true"))
+        card.tap()
+        XCTAssertTrue(app.buttons["document.moreMenu"].waitForExistence(timeout: 15), "Document detail did not open")
         let buttons = ["studio", "office", "delivery"].map { app.buttons["workspace." + $0] }
         var previous: CGRect?
         for button in buttons {
-            XCTAssertTrue(button.waitForExistence(timeout: 12))
+            XCTAssertTrue(button.waitForExistence(timeout: 15), "Missing detail shortcut \(button.identifier)")
             let frame = button.frame
             XCTAssertGreaterThanOrEqual(frame.height, 44)
             XCTAssertGreaterThanOrEqual(frame.minX, app.frame.minX)

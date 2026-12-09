@@ -219,4 +219,17 @@ final class ICloudBackupControllerTests: XCTestCase {
         XCTAssertTrue(PDFComponentNotices.text.contains("pdf-lib 1.17.1"))
         XCTAssertTrue(PDFComponentNotices.text.contains("Apache License"))
     }
+
+    @MainActor func testUnavailableAccountDoesNotMoveTheLibraryWhenDelayedCheckRuns() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let controller = ICloudBackupController(store: f.app.store, assembler: f.app.assembler,
+            stateDirectory: nil, hasCustomFolder: false, environment: .offline)
+        _ = try f.add()
+        let noticeAtFirstDisplay = controller.libraryNotice
+        await controller.checkForChanges()
+        XCTAssertEqual(controller.libraryNotice, noticeAtFirstDisplay)
+        XCTAssertTrue(controller.canRetry)
+        XCTAssertNil(controller.lastConfirmed)
+    }
 }

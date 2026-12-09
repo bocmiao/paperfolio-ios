@@ -52,7 +52,7 @@ final class ICloudBackupController {
     @ObservationIgnored private var emptyLibraryChecks = 0
     @ObservationIgnored private var connected = true
     @ObservationIgnored private var unmetered = true
-    @ObservationIgnored private var lastSeen: Data?
+    private var lastSeen: Data?
     @ObservationIgnored private var storageError = false
     @ObservationIgnored private var workCancel: (() -> Void)?
 
@@ -64,7 +64,12 @@ final class ICloudBackupController {
     var libraryNotice: String? {
         if needsApproval { return "确认是否将已有资料备份到当前 iCloud 账户" }
         if store.documents.isEmpty && snapshots.contains(where: \.uploaded) { return "发现 iCloud 备份，查看并恢复文稿" }
-        if enabled && canRetry && !store.documents.isEmpty { return status }
+        // An unavailable account is known before the first frame. Do not insert
+        // a banner under a user's finger when the delayed backup task runs.
+        if enabled && !store.documents.isEmpty {
+            if lastSeen == nil { return environment.monitorNetwork ? idleMessage : nil }
+            if canRetry { return status }
+        }
         if enabled && environment.monitorNetwork && settings.latest == nil && store.documents.isEmpty {
             return "已开启 iCloud 自动备份 · 查看设置"
         }
