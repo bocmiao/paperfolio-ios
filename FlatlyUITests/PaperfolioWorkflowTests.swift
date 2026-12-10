@@ -183,6 +183,55 @@ final class PaperfolioWorkflowTests: XCTestCase {
         capture(app, name: "26-浅字增强滤镜")
     }
 
+    @MainActor private func reviewCompactImages(in app: XCUIApplication) {
+        let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+        let loaded = NSPredicate(format: "exists == true AND hittable == true AND value CONTAINS %@", "px")
+        var dimensions = [Int: String]()
+        for number in 1...2 {
+            let row = app.buttons["export.file.\(number)"]
+            expectUIState(row, loaded)
+            let value = row.value as? String ?? ""
+            let pixels = value.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            XCTAssertEqual(pixels.count, 2, value)
+            XCTAssertTrue(pixels.allSatisfy { (1...1600).contains($0) },
+                          "Dimensions must describe the compact PNG, not the source or the thumbnail.")
+            XCTAssertGreaterThan(pixels.max() ?? 0, 260)
+            XCTAssertTrue(row.label.contains("\(number).png"), row.label)
+            dimensions[number] = value
+        }
+        capture(app, name: "34-多图导出逐张核对")
+        let second = app.buttons["export.file.2"]
+        expectUIState(second, ready)
+        second.tap()
+        func checkImage(_ number: Int) {
+            let image = app.descendants(matching: .any).matching(identifier: "export.preview.image.\(number)").firstMatch
+            expectUIState(image, NSPredicate(format: "exists == true AND hittable == true"))
+            XCTAssertGreaterThan(image.frame.width, app.frame.width * 0.7)
+            XCTAssertGreaterThan(image.frame.height, app.frame.height * 0.35)
+            let name = app.staticTexts["export.preview.filename"]
+            XCTAssertTrue(name.label.hasSuffix(" \(number).png"), name.label)
+            let info = app.staticTexts["export.preview.metadata.\(number)"]
+            XCTAssertTrue(info.waitForExistence(timeout: 5))
+            XCTAssertTrue(info.label.contains(dimensions[number] ?? "missing"), info.label)
+        }
+        checkImage(2)
+        capture(app, name: "35-放大核对第二张成品")
+        let previous = app.buttons["export.preview.previous"]
+        expectUIState(previous, ready)
+        previous.tap()
+        checkImage(1)
+        XCTAssertFalse(previous.isEnabled)
+        let next = app.buttons["export.preview.next"]
+        expectUIState(next, ready)
+        next.tap()
+        checkImage(2)
+        let close = app.buttons["export.preview.close"]
+        expectUIState(close, ready)
+        close.tap()
+        expectUIState(second, loaded)
+        expectUIState(app.buttons["export.saveToPhotos"], ready)
+    }
+
     @MainActor func testDocumentExportsImagesOrImagePDFWithoutOptingIntoText() {
         let app = launch(samples: true)
         firstSampleCard(in: app).tap()
@@ -212,6 +261,9 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["export.shareButton"].exists)
         let album = app.buttons["export.saveToPhotos"]
         XCTAssertTrue(album.waitForExistence(timeout: 8))
+        let originalSize = size.label
+        reviewCompactImages(in: app)
+        XCTAssertEqual(size.label, originalSize)
         capture(app, name: "18-A-导出实际大小")
         #if targetEnvironment(simulator)
         album.tap()
@@ -271,6 +323,18 @@ final class PaperfolioWorkflowTests: XCTestCase {
         app.buttons["export.doneButton"].tap()
         app.buttons["document.exportButton"].tap()
         XCTAssertTrue(visibleFormRow(searchable, towardOptions: true).waitForExistence(timeout: 10))
+        XCTAssertEqual(searchable.value as? String, "0")
+        expectUIState(action, NSPredicate(format: "exists == true AND enabled == true AND hittable == true"))
+        action.tap()
+        let count = app.staticTexts["export.pdf.pageCount"]
+        XCTAssertTrue(count.waitForExistence(timeout: 40))
+        XCTAssertTrue(count.label.contains("4"), count.label)
+        XCTAssertTrue(size.exists)
+        XCTAssertFalse(album.exists)
+        XCTAssertTrue(app.buttons["export.saveButton"].isHittable)
+        capture(app, name: "38-四页纯图片PDF核对")
+        app.buttons["export.reviewBack"].tap()
+        XCTAssertTrue(searchable.waitForExistence(timeout: 8))
         XCTAssertEqual(searchable.value as? String, "0")
     }
 
@@ -385,7 +449,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["workspace.studio"].waitForExistence(timeout: 12))
         capture(app, name: "04-文档详情")
         for (key, title, name) in [
-            ("studio", "页面处理", "05-页面处理"), ("office", "Office 导出", "06-文字与表格"), ("delivery", "材料交付", "07-材料交付")
+            ("office", "Office 导出", "06-文字与表格"), ("delivery", "材料交付", "07-材料交付")
         ] {
             let button = app.buttons["workspace." + key]
             reveal(button, in: app)
@@ -396,6 +460,49 @@ final class PaperfolioWorkflowTests: XCTestCase {
             destination.buttons.firstMatch.tap()
             XCTAssertTrue(button.waitForExistence(timeout: 10))
         }
+
+        let studio = app.buttons["workspace.studio"]
+        reveal(studio, in: app)
+        studio.tap()
+        XCTAssertTrue(app.navigationBars["页面处理"].waitForExistence(timeout: 10))
+        let layout = app.segmentedControls["studio.bookLayout"]
+        let whole = layout.buttons["保留整页"]
+        let split = layout.buttons["左右拆页"]
+        let seam = app.sliders["studio.bookSeam"]
+        let save = app.buttons["studio.save"]
+        let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+        func awaitPreview(_ count: Int) {
+            // The save action is enabled only for a finished preview of this exact layout.
+            let rendered = NSPredicate(format: "exists == true AND enabled == true AND hittable == true AND label CONTAINS %@",
+                                       "\(count) 页")
+            let expectation = XCTNSPredicateExpectation(predicate: rendered, object: save)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 35), .completed,
+                           "Expected a rendered \(count)-page copy, got \(save.debugDescription)")
+        }
+        awaitPreview(1)
+        XCTAssertTrue(whole.isSelected, "A portrait lease must not be cut through the text by default.")
+        XCTAssertFalse(seam.exists)
+        capture(app, name: "05-页面处理")
+        expectUIState(split, ready)
+        split.tap()
+        awaitPreview(2)
+        XCTAssertTrue(split.isSelected)
+        XCTAssertTrue(seam.waitForExistence(timeout: 5))
+        capture(app, name: "36-手动左右拆页与输出页数")
+        expectUIState(whole, ready)
+        whole.tap()
+        awaitPreview(1)
+        XCTAssertTrue(whole.isSelected)
+        XCTAssertFalse(seam.exists)
+        save.tap()
+        let open = app.descendants(matching: .any).matching(identifier: "studio.openCopy").firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 40))
+        expectUIState(open, ready)
+        open.tap()
+        expectUIState(app.buttons["document.pageCard.1"], ready)
+        XCTAssertFalse(app.buttons["document.pageCard.2"].exists, "The saved single-page copy must stay whole.")
+        XCTAssertTrue(studio.waitForExistence(timeout: 10))
+        capture(app, name: "37-整页副本保存后打开")
     }
 
     @MainActor func testPageCanBeInspectedWhileReordering() {
@@ -450,6 +557,15 @@ final class PaperfolioWorkflowTests: XCTestCase {
             }
             previous = frame
         }
+        let actions = ["exportImages", "collage", "exportButton", "textButton"].map {
+            app.buttons["document." + $0]
+        }
+        for action in actions {
+            XCTAssertTrue(action.isHittable, action.identifier)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+            XCTAssertLessThanOrEqual(action.frame.maxY, app.frame.maxY)
+        }
+        XCTAssertGreaterThanOrEqual(actions[2].frame.minY, actions[0].frame.maxY)
         capture(app, name: "08-文档详情大字")
         reveal(buttons[2], in: app)
         buttons[2].tap()
@@ -496,6 +612,10 @@ final class PaperfolioWorkflowTests: XCTestCase {
         let photo = app.buttons["export.saveToPhotos"]
         XCTAssertTrue(photo.waitForExistence(timeout: 35))
         XCTAssertTrue(app.staticTexts["export.resultBytes"].label.contains("1 个文件"))
+        let completed = app.descendants(matching: .any).matching(identifier: "export.preview.image.1").firstMatch
+        expectUIState(completed, NSPredicate(format: "exists == true AND hittable == true"))
+        XCTAssertTrue(app.staticTexts["export.preview.metadata.1"].label.contains("px"))
+        XCTAssertTrue(app.buttons["export.preview.quickLook"].exists)
         capture(app, name: "31-证件拼图导出")
         #if targetEnvironment(simulator)
         photo.tap()
@@ -516,8 +636,12 @@ final class PaperfolioWorkflowTests: XCTestCase {
         expectUIState(generate, ready)
         generate.tap()
         XCTAssertTrue(app.staticTexts["export.resultSize"].waitForExistence(timeout: 35))
+        let pdfPages = app.staticTexts["export.pdf.pageCount"]
+        XCTAssertTrue(pdfPages.waitForExistence(timeout: 10))
+        XCTAssertTrue(pdfPages.label.contains("1"), pdfPages.label)
         XCTAssertFalse(photo.exists)
         XCTAssertTrue(app.buttons["export.saveButton"].exists)
+        capture(app, name: "39-自由拼图单页PDF核对")
     }
 
     @MainActor func testMarkupExportShowsFinalByteSizeBeforeOpeningFiles() {
@@ -595,8 +719,10 @@ final class PaperfolioWorkflowTests: XCTestCase {
         done.tap()
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
         XCTAssertEqual(handle.value as? String, adjusted, "继续拍摄应保留已经调整的四角。")
+        let actionable = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
         let six = app.buttons["corner.sixPoints"]
         XCTAssertTrue(six.waitForExistence(timeout: 10))
+        expectUIState(six, actionable)
         six.tap()
         func point(_ edge: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: "corner.extra." + edge + ".1").firstMatch
@@ -607,19 +733,35 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(switchFold.waitForExistence(timeout: 8))
         let verticalSeam = upper.exists
         XCTAssertTrue(verticalSeam || left.exists)
+        expectUIState(switchFold, actionable)
         switchFold.tap()
         XCTAssertTrue((verticalSeam ? left : upper).waitForExistence(timeout: 6))
-        app.buttons["corner.fourCorners"].tap()
-        app.buttons["corner.addPoint"].tap()
+        let four = app.buttons["corner.fourCorners"]
+        expectUIState(four, actionable)
+        four.tap()
+        expectUIState(four, NSPredicate(format: "exists == false"))
+        let insert = app.buttons["corner.addPoint"]
+        expectUIState(insert, actionable)
+        insert.tap()
         let addTop = app.descendants(matching: .any).matching(identifier: "corner.segment.top.1").firstMatch
         XCTAssertTrue(addTop.waitForExistence(timeout: 6))
+        expectUIState(addTop, actionable)
         addTop.tap()
         XCTAssertTrue(upper.waitForExistence(timeout: 6))
-        app.buttons["corner.removePoint"].tap()
+        // Insertion replaces the entire tool row. The new handle may be in the
+        // accessibility tree before the selected point's Delete action can receive taps.
+        let remove = app.buttons["corner.removePoint"]
+        expectUIState(remove, actionable)
+        remove.tap()
         expectUIState(upper, NSPredicate(format: "exists == false"))
+        expectUIState(remove, NSPredicate(format: "exists == false"))
+        expectUIState(six, actionable)
         six.tap()
         XCTAssertTrue(switchFold.waitForExistence(timeout: 6))
-        if !upper.exists { switchFold.tap() }
+        if !upper.exists {
+            expectUIState(switchFold, actionable)
+            switchFold.tap()
+        }
         XCTAssertTrue(upper.waitForExistence(timeout: 6))
         let tip = upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let before = upper.frame.midY

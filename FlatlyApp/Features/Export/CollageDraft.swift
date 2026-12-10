@@ -139,7 +139,7 @@ struct CollageInput: Equatable, Sendable {
             try Task.checkCancellation()
             guard !item.rendering else { throw FlatlyCoreError.processingFailed("扫描页正在更新，请稍后再导出。") }
             // Read processed files only. A full export must never silently fall back to an unedited image.
-            return try CollageFileReader.size(item.url)
+            return try ExportImageFile.size(item.url)
         }
     }
 
@@ -170,7 +170,8 @@ struct CollageInput: Equatable, Sendable {
     }
 }
 
-private enum CollageFileReader {
+/// Pixel dimensions in display orientation, without decoding a full bitmap.
+enum ExportImageFile {
     static func size(_ url: URL) throws -> CGSize {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

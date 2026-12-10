@@ -6,6 +6,71 @@ import FlatlyCore
 final class CollageDraftTests: XCTestCase {
     private func ref() -> CollagePageRef { CollagePageRef(documentID: UUID(), id: UUID()) }
 
+    @MainActor func testBookLayoutCountsMixedPagesAndRestoresTheirOwnDefaults() {
+        let portrait = ScanPage(index: 0, widthPx: 900, heightPx: 1200)
+        let spread = ScanPage(index: 1, widthPx: 1500, heightPx: 900)
+        let square = ScanPage(index: 2, widthPx: 800, heightPx: 800)
+        let unknown = ScanPage(index: 3, widthPx: 800, heightPx: 0)
+        let pages = [portrait, spread, square, unknown]
+        var layout = StudioBookLayout()
+        XCTAssertTrue(layout.keepsWhole(portrait))
+        XCTAssertFalse(layout.keepsWhole(spread))
+        XCTAssertTrue(layout.keepsWhole(square))
+        XCTAssertTrue(layout.keepsWhole(unknown))
+        XCTAssertEqual(layout.outputCount(for: pages), 5)
+        layout.setWhole(false, for: portrait)
+        XCTAssertEqual(layout.outputCount(for: [portrait]), 2)
+        XCTAssertEqual(layout.outputCount(for: pages), 6)
+        layout.setWhole(true, for: spread)
+        XCTAssertEqual(layout.outputCount(for: [spread, square, portrait]), 4)
+        XCTAssertFalse(layout.keepsWhole(portrait))
+        XCTAssertTrue(layout.keepsWhole(spread))
+        layout.setWhole(true, for: portrait)
+        layout.setWhole(false, for: spread)
+        XCTAssertEqual(layout.outputCount(for: pages), 5)
+        // A restored default follows a later rotation of the processed page.
+        portrait.widthPx = 1200
+        portrait.heightPx = 900
+        XCTAssertFalse(layout.keepsWhole(portrait))
+    }
+
+    @MainActor func testBookStudioSavesAWholePortraitUnlessExplicitlySplit() async throws {
+        let app = try AppServices.makeEphemeral()
+        let files = app.store.imageStore
+        defer { try? FileManager.default.removeItem(at: files.rootDirectory) }
+        let size = CGSize(width: 480, height: 720)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 40, y: 100, width: 400, height: 12))
+        }.cgImage)
+        let prepared = try await app.processor.preparePage(correctedImage: image, recipe: ScanQuality.standard.scanRecipe)
+        let result = app.assembler.append([prepared], to: nil)
+        let page = try XCTUnwrap(result.pages.first)
+        let before = try files.read(for: page.id, kind: .processed)
+        let service = StudioPageService(processor: app.processor)
+        let operation = StudioOperation(mode: .book, ink: .none, rotation: .none, rightFirst: false,
+                                        curvature: .flat, automaticCurve: true)
+        var layout = StudioBookLayout()
+        for pass in 0...2 {
+            if pass > 0 { layout.setWhole(pass == 2, for: page) }
+            let input = StudioInput(id: page.id, pageNumber: 1, recipe: page.recipe, seam: 0.5,
+                                    keepWhole: layout.keepsWhole(page), regions: [], maskedImageDigest: nil)
+            let preview = try await service.preview(input, operation: operation, comparison: .result)
+            XCTAssertEqual(preview.image.width, 480)
+            let output = try await service.prepare(input, operation: operation)
+            XCTAssertEqual(output.count, layout.outputCount(for: [page]))
+            XCTAssertEqual(output.map(\.widthPx), pass == 1 ? [240, 240] : [480])
+            XCTAssertTrue(output.allSatisfy { $0.heightPx == 720 && $0.id != page.id })
+            for copy in output { await app.processor.discardStagedImport(pageID: copy.id) }
+        }
+        XCTAssertEqual(try files.read(for: page.id, kind: .processed), before)
+        XCTAssertEqual(result.document.orderedPages.map(\.id), [page.id])
+    }
+
     func testCardSwapPreservesSelectionAcrossDocumentsAndReturnsToGrid() {
         let front = ref(), back = ref(), extra = ref()
         var draft = CollageDraft(mode: .grid, pages: [front, front, back, extra])

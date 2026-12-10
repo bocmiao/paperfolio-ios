@@ -13,7 +13,7 @@ struct PageStudio: View {
     @State private var rightFirst = false
     @State private var curvature = BookCurvature.flat
     @State private var automaticCurve = true
-    @State private var wholePages: Set<UUID> = []
+    @State private var bookLayout = StudioBookLayout()
     @State private var gutterNotes: [UUID: String] = [:]
     @State private var ink: WorksheetInk = .redAndBlue
     @State private var rotation: Rotation = .quarter
@@ -55,13 +55,14 @@ struct PageStudio: View {
               curvature: automaticCurve ? .flat : curvature, automaticCurve: automaticCurve)
     }
     private var previewKey: PreviewKey {
-        let warping = comparison == .result && mode == .book && (automaticCurve || curvature != .flat)
+        let whole = mode == .book && (page.map { bookLayout.keepsWhole($0) } ?? false)
+        let warping = comparison == .result && mode == .book && !whole && (automaticCurve || curvature != .flat)
         return .init(pageID: page?.id, generation: page.map { cache.generation(for: $0.id) } ?? 0,
               mode: mode, rotation: rotation, ink: ink, comparison: comparison,
               seam: warping ? (page.flatMap { seams[$0.id] } ?? 0.5) : 0.5,
               curvature: mode == .book && !automaticCurve ? curvature : .flat,
               automaticCurve: mode == .book && automaticCurve,
-              whole: mode == .book && (page.map { wholePages.contains($0.id) } ?? false))
+              whole: whole)
     }
     private var busy: Bool { task != nil }
     private var markedPages: Int { pages.filter { !(masks[$0.id] ?? []).isEmpty }.count }
@@ -189,6 +190,7 @@ struct PageStudio: View {
                         Text("仅当前页").tag(false)
                         Text("全部 \(pages.count) 页").tag(true)
                     }.pickerStyle(.segmented)
+                    .accessibilityIdentifier("studio.scope")
                 }
             } else {
                 Label(comparison == .original ? "保存的来源图像，可能包含页面周围的背景。" : "进入页面处理时的扫描件，保留之前的裁切和滤镜。",
@@ -204,7 +206,7 @@ struct PageStudio: View {
                 (mode == .book && comparison == .result && loadedKey?.mode == .book && loadedKey?.pageID == page.id &&
                  loadedKey?.comparison == .result && loadedKey?.generation == previewKey.generation) {
                 StudioCanvas(image: preview.image, mode: mode, seam: seams[page.id] ?? 0.5,
-                             showSeam: !wholePages.contains(page.id), rightFirst: rightFirst,
+                             showSeam: !bookLayout.keepsWhole(page), rightFirst: rightFirst,
                              regions: regions(for: page.id), before: comparison != .result,
                              moveSeam: { seams[page.id] = $0 }) { rect in
                     if mode == .redact, let digest = preview.digest {
@@ -227,18 +229,22 @@ struct PageStudio: View {
     private func controls(_ page: ScanPage) -> some View {
         switch mode {
         case .book:
-            Toggle("自动展平书页", isOn: $automaticCurve)
-                .accessibilityIdentifier("studio.automaticCurve")
-            if automaticCurve {
-                Text("按字行弯曲程度逐页校正，未检测到弯曲时保留原样。")
-                    .font(.footnote).foregroundStyle(.secondary)
+            let whole = bookLayout.keepsWhole(page)
+            Picker("本页排版", selection: Binding(
+                get: { bookLayout.keepsWhole(page) },
+                set: { bookLayout.setWhole($0, for: page) }
+            )) {
+                Text("保留整页").tag(true)
+                Text("左右拆页").tag(false)
             }
-            Toggle("封面或单页，整页保留", isOn: Binding(
-                get: { wholePages.contains(page.id) },
-                set: { keep in
-                    if keep { wholePages.insert(page.id) } else { wholePages.remove(page.id) }
-                }))
-            if !wholePages.contains(page.id) {
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("studio.bookLayout")
+            if whole {
+                Text("本页保留为 1 页。竖版和方形默认保留整页，横版默认左右拆页。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("本页将沿橙线拆成 2 页。拖动橙线可调整书缝位置。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     Text("书缝位置")
                     Spacer()
@@ -247,6 +253,7 @@ struct PageStudio: View {
                 }
                 Slider(value: Binding(get: { seams[page.id] ?? 0.5 }, set: { seams[page.id] = $0 }),
                        in: 0.1...0.9, step: 0.005).accessibilityLabel("书缝位置")
+                    .accessibilityIdentifier("studio.bookSeam")
                 Button("按阴影定位书缝") {
                     let id = page.id
                     let originalSeam = seams[id]
@@ -254,7 +261,7 @@ struct PageStudio: View {
                     Task {
                         do {
                             let guess = try await StudioPageService(processor: services.processor).suggestGutter(pageID: id)
-                            guard self.page?.id == id, self.mode == .book, !busy,
+                            guard self.page?.id == id, self.mode == .book, !busy, !bookLayout.keepsWhole(page),
                                   originalSeam == seams[id], cache.generation(for: id) == generation else { return }
                             if let guess {
                                 seams[id] = guess
@@ -266,6 +273,14 @@ struct PageStudio: View {
                     }
                 }
                 if let note = gutterNotes[page.id] { Text(note).font(.footnote).foregroundStyle(.secondary) }
+            }
+            Toggle("自动展平书页", isOn: $automaticCurve)
+                .accessibilityIdentifier("studio.automaticCurve")
+            if automaticCurve {
+                Text("仅在检测到字行弯曲时校正。展平不会改变拆页选择。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !whole {
                 if !automaticCurve { BookCurveControls(curvature: $curvature) }
                 Toggle("从右页开始阅读", isOn: $rightFirst)
             }
@@ -305,6 +320,15 @@ struct PageStudio: View {
         .disabled(regions(for: page.id).isEmpty)
     }
 
+    private var saveTitle: LocalizedStringKey {
+        if mode == .redact { return "生成遮敏副本（\(markedPages) 页）" }
+        if mode == .book, let page {
+            let count = bookLayout.outputCount(for: allPages ? pages : [page])
+            return "另存副本（\(count) 页）"
+        }
+        return "另存处理副本"
+    }
+
     @ViewBuilder private var actionBar: some View {
         VStack(spacing: 8) {
             if busy {
@@ -324,19 +348,24 @@ struct PageStudio: View {
                         Image(systemName: "doc.on.doc").accessibilityHidden(true)
                         Text(notice).lineLimit(2)
                         Spacer(minLength: 4)
-                        if let copyID { NavigationLink("打开副本", value: copyID).fixedSize() }
+                        if let copyID {
+                            NavigationLink("打开副本", value: copyID).fixedSize()
+                                .accessibilityIdentifier("studio.openCopy")
+                        }
                     }.font(.footnote)
                 }
                 Button {
                     start()
                 } label: {
-                    Label(mode == .redact ? "生成遮敏副本（\(markedPages) 页）" : "另存处理副本",
+                    Label(saveTitle,
                           systemImage: mode == .redact ? "square.and.arrow.up" : "doc.on.doc")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(loadedKey != previewKey || (mode == .redact && markedPages == 0))
+                .accessibilityLabel(Text(saveTitle))
+                .accessibilityIdentifier("studio.save")
             }
         }.frame(maxWidth: .infinity).padding(.horizontal).padding(.vertical, 8).background(.bar)
     }
@@ -345,7 +374,7 @@ struct PageStudio: View {
 
     private func input(for page: ScanPage) -> StudioInput {
         StudioInput(id: page.id, pageNumber: page.index + 1, recipe: page.recipe, seam: seams[page.id] ?? 0.5,
-                    keepWhole: wholePages.contains(page.id),
+                    keepWhole: bookLayout.keepsWhole(page),
                     regions: regions(for: page.id), maskedImageDigest: maskDigests[page.id])
     }
 

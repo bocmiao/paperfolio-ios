@@ -23,6 +23,45 @@ struct PhotographicTreatmentTests {
         }
     }
 
+    @Test func warmPaperWithAFadedPortraitProtectsOnlyThePrint() throws {
+        let result = try mask { x, y in
+            if (109..<135).contains(x) && (45..<79).contains(y) {
+                // Five tonal bins, much less range than a modern glossy print.
+                let l = 101 + (x * 7 + y * 11) % 60
+                return (l + 7, l, l - 12)
+            }
+            if x < 91 && (x % 10 == 3 || y % 15 == 4) {
+                return (58, 48, 41)
+            }
+            if x > 96 && y > 90 && y % 5 == 0 { return (186, 71, 63) }
+            let l = 182 + x * 26 / 160 + (x * 5 + y * 7) % 12
+            return (l + 18, l, l - 30)
+        }
+        try #require(result.kind == .mixed)
+        #expect(result.mask[58 * 160 + 120] == 255)
+        #expect(result.mask[49 * 160 + 33] == 0)
+        #expect(result.mask[105 * 160 + 120] == 0)
+    }
+
+    @Test func colouredFormKeepsTableLinesSeparateFromFaces() throws {
+        let face = CGRect(x: 0.68, y: 0.28, width: 0.09, height: 0.14)
+        func sample(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            if x % 18 == 6 || y % 19 == 4 {
+                return (43, 61, 96)
+            }
+            let paper = 157 + x * 54 / 160 + (x * 9 + y * 7) % 15
+            return (paper - 20, paper, paper + 18)
+        }
+        let page = try mask(pixels: sample)
+        #expect(page.kind == .document)
+        let small = try mask(faces: [face], pixels: sample)
+        try #require(small.kind == .mixed)
+        #expect(small.mask[42 * 160 + 116] == 255)
+        #expect(small.mask[42 * 160 + 24] == 0)
+        let large = try mask(faces: [CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.5)], pixels: sample)
+        #expect(large.kind == .photograph)
+    }
+
     @Test func shadowsPaperAndSolidInkDoNotTriggerPhotoTreatment() throws {
         let result = try mask { x, y in
             if x > 10 && x < 45 && y > 22 && y < 51 { return (190, 19, 30) }

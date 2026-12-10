@@ -2445,20 +2445,74 @@
         }
       }
     },
-    "按字行弯曲程度逐页校正，未检测到弯曲时保留原样。": {
+    "本页排版": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each page is corrected independently. Pages without detectable curvature are left unchanged."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按字行弯曲程度逐页校正，未检测到弯曲时保留原样。"
-          }
-        }
+        "en": { "stringUnit": { "state": "translated", "value": "Page layout" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Układ tej strony" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本页排版" } }
+      }
+    },
+    "保留整页": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keep whole" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Cała strona" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "保留整页" } }
+      }
+    },
+    "左右拆页": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Split left/right" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Podziel na dwie" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "左右拆页" } }
+      }
+    },
+    "本页保留为 1 页。竖版和方形默认保留整页，横版默认左右拆页。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This page will stay whole. By default, portrait and square pages stay whole and landscape pages split into left and right pages." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ta strona pozostanie w całości. Domyślnie strony pionowe i kwadratowe pozostają w całości, a poziome są dzielone na lewą i prawą stronę." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本页保留为 1 页。竖版和方形默认保留整页，横版默认左右拆页。" } }
+      }
+    },
+    "本页将沿橙线拆成 2 页。拖动橙线可调整书缝位置。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This page will split into two at the orange line. Drag the line to move the split." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Strona zostanie podzielona na dwie wzdłuż pomarańczowej linii. Przeciągnij linię, aby przesunąć miejsce podziału." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "本页将沿橙线拆成 2 页。拖动橙线可调整书缝位置。" } }
+      }
+    },
+    "仅在检测到字行弯曲时校正。展平不会改变拆页选择。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Only curved text lines are straightened. Flattening does not change the selected page layout." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Korygowane są tylko zakrzywione wiersze tekstu. Prostowanie nie zmienia wybranego podziału strony." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅在检测到字行弯曲时校正。展平不会改变拆页选择。" } }
+      }
+    },
+    "另存副本（%lld 页）": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save %lld-Page Copy" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz kopię (%lld str.)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "另存副本（%lld 页）" } }
+      }
+    },
+    "打开副本": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Copy" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Otwórz kopię" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "打开副本" } }
+      }
+    },
+    "另存处理副本": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save Processed Copy" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz przetworzoną kopię" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "另存处理副本" } }
+      }
+    },
+    "生成遮敏副本（%lld 页）": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create Redacted Copy (%lld)" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Utwórz kopię z zamazaniem (%lld str.)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "生成遮敏副本（%lld 页）" } }
       }
     },
     "Enhance & Sharpen": {

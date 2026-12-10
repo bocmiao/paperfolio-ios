@@ -16,6 +16,10 @@ struct DocumentDetailView: View {
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var accessibilitySize: Bool { dynamicTypeSize.isAccessibilitySize && verticalSize != .compact }
+
     @State private var isEditingPages = false
     @State private var editorRoute: EditorRoute?
     @State private var showExport = false
@@ -58,6 +62,11 @@ struct DocumentDetailView: View {
             // The system truncates the title and adds the rename chevron.
             .toolbarTitleMenu { renameButton }
             .toolbar { toolbarContent(pages: pages) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !pages.isEmpty && !isEditingPages {
+                    actionBar(pages)
+                }
+            }
             .onAppear { evaluateEditHint(pages: pages) }
             .navigationDestination(item: $editorRoute) { route in
                 pageDestination(route)
@@ -273,38 +282,63 @@ struct DocumentDetailView: View {
                 .accessibilityIdentifier("document.moreMenu")
             }
         }
-        ToolbarItem(placement: .bottomBar) {
-            if !pages.isEmpty && !isEditingPages {
-                HStack(spacing: 0) {
-                    Button {
-                        openExport(.jpg)
-                    } label: {
-                        Label("Images", systemImage: "photo.on.rectangle")
-                    }
-                    .accessibilityLabel(Text("Export Images"))
-                    .accessibilityIdentifier("document.exportImages")
-                    Button { collage = CollageDesk.suggestedMode(for: pages) } label: {
-                        Label("拼图", systemImage: "square.grid.2x2")
-                    }
-                    .accessibilityLabel("拼图")
-                    .accessibilityIdentifier("document.collage")
-                    Button {
-                        openExport(.pdf)
-                    } label: {
-                        Label("PDF", systemImage: "doc.richtext")
-                    }
-                    .accessibilityLabel(Text("Export PDF"))
-                    .accessibilityIdentifier("document.exportButton")
-                    Button {
-                        showText = true
-                    } label: {
-                        Label("Extract Text", systemImage: "text.viewfinder")
-                    }
-                    .accessibilityIdentifier("document.textButton")
-                }
-                .labelStyle(.toolbarCaption)
-                .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func documentActions(_ pages: [ScanPage]) -> some View {
+        Button {
+            openExport(.jpg)
+        } label: {
+            Label("Images", systemImage: "photo.on.rectangle")
+        }
+        .accessibilityLabel(Text("Export Images"))
+        .accessibilityIdentifier("document.exportImages")
+        Button { collage = CollageDesk.suggestedMode(for: pages) } label: {
+            Label("拼图", systemImage: "square.grid.2x2")
+        }
+        .accessibilityLabel("拼图")
+        .accessibilityIdentifier("document.collage")
+        Button {
+            openExport(.pdf)
+        } label: {
+            Label("PDF", systemImage: "doc.richtext")
+        }
+        .accessibilityLabel(Text("Export PDF"))
+        .accessibilityIdentifier("document.exportButton")
+        Button {
+            showText = true
+        } label: {
+            Label("Extract Text", systemImage: "text.viewfinder")
+        }
+        .accessibilityIdentifier("document.textButton")
+    }
+
+    @ViewBuilder private func actionBar(_ pages: [ScanPage]) -> some View {
+        if accessibilitySize {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                documentActions(pages)
             }
+            .labelStyle(AccessibleActionLabel())
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.regularMaterial)
+        } else {
+            HStack(spacing: 0) { documentActions(pages) }
+                .labelStyle(.toolbarCaption)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(.regularMaterial)
+        }
+    }
+
+    private struct AccessibleActionLabel: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.title
+                .font(.caption.weight(.medium))
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
         }
     }
 

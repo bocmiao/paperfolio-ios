@@ -10,6 +10,28 @@ enum StudioMode: String, CaseIterable, Sendable {
     case redact = "遮敏"
 }
 
+/// Use the cropped, rotated page dimensions. Retain explicit choices by ID, never by position.
+struct StudioBookLayout: Sendable {
+    private var overrides: [UUID: Bool] = [:]
+
+    private func defaultsToWhole(_ page: ScanPage) -> Bool {
+        // An older scan may have no recorded dimensions. Never guess a cut in that case.
+        page.heightPx <= 0 || page.widthPx <= page.heightPx
+    }
+
+    func keepsWhole(_ page: ScanPage) -> Bool {
+        overrides[page.id] ?? defaultsToWhole(page)
+    }
+
+    mutating func setWhole(_ keep: Bool, for page: ScanPage) {
+        overrides[page.id] = keep == defaultsToWhole(page) ? nil : keep
+    }
+
+    func outputCount(for pages: [ScanPage]) -> Int {
+        pages.reduce(0) { $0 + (keepsWhole($1) ? 1 : 2) }
+    }
+}
+
 enum StudioComparison: String, CaseIterable, Sendable {
     case result = "处理效果"
     case input = "处理前"
