@@ -787,7 +787,7 @@ private extension AdjustmentStrength {
 }
 
 /// Zooms the actual draft raster, including unsaved image adjustments.
-private struct AdjustmentZoomPreview: View {
+struct AdjustmentZoomPreview: View {
     let image: CGImage
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1

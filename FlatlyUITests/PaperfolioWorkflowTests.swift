@@ -210,7 +210,16 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["export.resultBytes"].label.contains("字节"))
         XCTAssertTrue(app.buttons["export.saveButton"].exists)
         XCTAssertTrue(app.buttons["export.shareButton"].exists)
+        let album = app.buttons["export.saveToPhotos"]
+        XCTAssertTrue(album.waitForExistence(timeout: 8))
         capture(app, name: "18-A-导出实际大小")
+        #if targetEnvironment(simulator)
+        album.tap()
+        let saved = app.descendants(matching: .any).matching(identifier: "export.saveToPhotos.saved").firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 35), "PhotoKit should finish the multi-page PNG transaction.")
+        XCTAssertTrue(saved.label.contains("4"), saved.label)
+        capture(app, name: "29-图片保存到相册")
+        #endif
         app.buttons["export.reviewBack"].tap()
         XCTAssertTrue(action.waitForExistence(timeout: 8))
         app.buttons["export.doneButton"].tap()
@@ -446,6 +455,69 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["材料交付"].waitForExistence(timeout: 10))
     }
 
+    @MainActor func testCardPairAndManualCollageCanExportOneSheet() {
+        let app = launch(samples: true)
+        _ = firstSampleCard(in: app)
+        let sample = app.descendants(matching: .any).matching(identifier: "library.documentCard")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Library card")).firstMatch
+        reveal(sample, in: app)
+        sample.tap()
+        let entry = app.buttons["document.idCard"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["document.collage"].exists)
+        entry.tap()
+        let card = app.buttons["collage.mode.idCard"]
+        let generate = app.buttons["collage.generate"]
+        let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
+        expectUIState(card, ready)
+        expectUIState(generate, ready)
+        XCTAssertTrue(card.isSelected)
+        capture(app, name: "30-证件正反面拼图")
+        let choose = app.buttons["collage.choose"]
+        reveal(choose, in: app)
+        choose.tap()
+        let clear = app.buttons["collage.clearPages"]
+        expectUIState(clear, ready)
+        clear.tap()
+        for number in [2, 1] {
+            let image = app.buttons["collage.pick.\(number)"]
+            expectUIState(image, ready)
+            image.tap()
+        }
+        app.buttons["collage.applyPages"].tap()
+        let swap = app.buttons["collage.swap"]
+        XCTAssertTrue(swap.waitForExistence(timeout: 10))
+        reveal(swap, in: app)
+        swap.tap()
+        for _ in 0..<4 { app.buttons["collage.rotate"].tap() }
+        expectUIState(generate, ready)
+        generate.tap()
+        let photo = app.buttons["export.saveToPhotos"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 35))
+        XCTAssertTrue(app.staticTexts["export.resultBytes"].label.contains("1 个文件"))
+        capture(app, name: "31-证件拼图导出")
+        #if targetEnvironment(simulator)
+        photo.tap()
+        let saved = app.descendants(matching: .any).matching(identifier: "export.saveToPhotos.saved").firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        #endif
+        app.buttons["export.reviewBack"].tap()
+        for key in ["vertical", "horizontal", "grid", "freeform"] {
+            let mode = app.buttons["collage.mode." + key]
+            expectUIState(mode, ready)
+            mode.tap()
+            XCTAssertTrue(mode.isSelected)
+        }
+        capture(app, name: "32-手动自由拼图")
+        let formats = app.segmentedControls["collage.format"]
+        formats.buttons["PDF"].tap()
+        expectUIState(generate, ready)
+        generate.tap()
+        XCTAssertTrue(app.staticTexts["export.resultSize"].waitForExistence(timeout: 35))
+        XCTAssertFalse(photo.exists)
+        XCTAssertTrue(app.buttons["export.saveButton"].exists)
+    }
+
     @MainActor func testMarkupExportShowsFinalByteSizeBeforeOpeningFiles() {
         let app = launch(samples: true)
         firstSampleCard(in: app).tap()
@@ -521,6 +593,37 @@ final class PaperfolioWorkflowTests: XCTestCase {
         done.tap()
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
         XCTAssertEqual(handle.value as? String, adjusted, "继续拍摄应保留已经调整的四角。")
+        let six = app.buttons["corner.sixPoints"]
+        XCTAssertTrue(six.waitForExistence(timeout: 10))
+        six.tap()
+        func point(_ edge: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "corner.extra." + edge + ".1").firstMatch
+        }
+        let upper = point("top")
+        let left = point("left")
+        let switchFold = app.buttons["corner.flipSpread"]
+        XCTAssertTrue(switchFold.waitForExistence(timeout: 8))
+        let verticalSeam = upper.exists
+        XCTAssertTrue(verticalSeam || left.exists)
+        switchFold.tap()
+        XCTAssertTrue((verticalSeam ? left : upper).waitForExistence(timeout: 6))
+        app.buttons["corner.fourCorners"].tap()
+        app.buttons["corner.addPoint"].tap()
+        let addTop = app.descendants(matching: .any).matching(identifier: "corner.segment.top.1").firstMatch
+        XCTAssertTrue(addTop.waitForExistence(timeout: 6))
+        addTop.tap()
+        XCTAssertTrue(upper.waitForExistence(timeout: 6))
+        app.buttons["corner.removePoint"].tap()
+        expectUIState(upper, NSPredicate(format: "exists == false"))
+        six.tap()
+        XCTAssertTrue(switchFold.waitForExistence(timeout: 6))
+        if !upper.exists { switchFold.tap() }
+        XCTAssertTrue(upper.waitForExistence(timeout: 6))
+        let tip = upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let before = upper.frame.midY
+        tip.press(forDuration: 0.2, thenDragTo: tip.withOffset(CGVector(dx: 0, dy: 18)))
+        XCTAssertGreaterThan(upper.frame.midY, before + 4)
+        capture(app, name: "33-双页六点裁边")
         app.segmentedControls["scan.review.mode"].buttons["成品预览"].tap()
         let proof = app.descendants(matching: .any).matching(identifier: "scan.review.proof").firstMatch
         XCTAssertTrue(proof.waitForExistence(timeout: 20))

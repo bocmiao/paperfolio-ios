@@ -3,7 +3,7 @@ import SwiftUI
 /// Visual for a corner-adjust handle: a 24-pt circle (corners) or a short capsule aligned with
 /// its edge (edge midpoints), inside a 44×44-pt hit area.
 struct CornerHandle: View {
-    enum Style { case corner, edge }
+    enum Style { case corner, edge, extra }
 
     var style: Style
     var isActive: Bool
@@ -26,6 +26,12 @@ struct CornerHandle: View {
                     .overlay(Capsule().strokeBorder(.white, lineWidth: 2))
                     .frame(width: 26, height: 10)
                     .rotationEffect(angle)
+            case .extra:
+                Circle()
+                    .fill(isActive ? Color.yellow : Color.orange)
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                    .overlay(Circle().fill(.black.opacity(0.75)).frame(width: 5, height: 5))
+                    .frame(width: 19, height: 19)
             }
         }
         .scaleEffect(isActive ? 1.2 : 1)

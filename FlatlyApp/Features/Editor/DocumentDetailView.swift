@@ -24,6 +24,7 @@ struct DocumentDetailView: View {
     /// Set to start the one-tap "Share PDF".
     @State private var sharePDFDocumentID: UUID?
     @State private var workspace: DocumentWorkspace?
+    @State private var collage: CollageExporter.Mode?
     @State private var showText = false
     @State private var addSource: AddPagesSource?
     @State private var showJump = false
@@ -63,6 +64,9 @@ struct DocumentDetailView: View {
             }
             .navigationDestination(isPresented: $showText) {
                 OCRTextView(document: document)
+            }
+            .navigationDestination(item: $collage) { mode in
+                CollageDesk(document: document, initialMode: mode)
             }
             .navigationDestination(item: $workspace) { destination in
                 switch destination {
@@ -157,6 +161,21 @@ struct DocumentDetailView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 WorkspaceBar { workspace = $0 }
+                if pages.count == 2 {
+                    Button { collage = .idCard } label: {
+                        HStack {
+                            Label("证件正反面拼成一张", systemImage: "person.text.rectangle")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                    .accessibilityIdentifier("document.idCard")
+                }
             } addPagesMenuItems: {
                 addPagesMenuItems
             }
@@ -264,6 +283,11 @@ struct DocumentDetailView: View {
                     }
                     .accessibilityLabel(Text("Export Images"))
                     .accessibilityIdentifier("document.exportImages")
+                    Button { collage = CollageDesk.suggestedMode(for: pages) } label: {
+                        Label("拼图", systemImage: "square.grid.2x2")
+                    }
+                    .accessibilityLabel("拼图")
+                    .accessibilityIdentifier("document.collage")
                     Button {
                         openExport(.pdf)
                     } label: {

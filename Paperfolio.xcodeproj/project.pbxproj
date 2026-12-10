@@ -362,6 +362,22 @@
 			isa = PBXBuildFile;
 			fileRef = 8FEC01B684C0CAEAD94E7F00 /* ZoomablePageView.swift */;
 		};
+		7FBD630CF0F896A0AFFCB46C /* CollageCanvas.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = D713256EEF05A62BE2B0AB0C /* CollageCanvas.swift */;
+		};
+		0AFA66A4C91E72996EDD475E /* CollageDesk.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 02F0AE64DE9E4A137D378DDF /* CollageDesk.swift */;
+		};
+		D3612CAA3EF311060CF33AC7 /* CollageDraft.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = E849597E51616F3ACABB260F /* CollageDraft.swift */;
+		};
+		E25B35394A97CBF856657D9B /* CollagePagePicker.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 5260F1F46AF22BD80555D601 /* CollagePagePicker.swift */;
+		};
 		A565757F329AA437CEB2BF14 /* CompressionLevel+DisplayName.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = C913B3C1840B7340B930DBCC /* CompressionLevel+DisplayName.swift */;
@@ -405,6 +421,10 @@
 		F858C82AE5DEB1D0C827BF9B /* QuickPDFShareModifier.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 78674C62B864C510629AD5BC /* QuickPDFShareModifier.swift */;
+		};
+		A5141638BD4E303AE45976A6 /* SaveToPhotosButton.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 3CF247CF33EC65713176A38A /* SaveToPhotosButton.swift */;
 		};
 		E1BDD788482E8E84236B26F3 /* ShareSheet.swift */ = {
 			isa = PBXBuildFile;
@@ -726,6 +746,18 @@
 			isa = PBXBuildFile;
 			fileRef = F3A1D5032F01FB6671C181EA /* ArchiveIntegrationTests.swift */;
 		};
+		574E5643436942E8ED1808C3 /* CollageDraftTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = C1C56C30DBF32EA8C5A5F302 /* CollageDraftTests.swift */;
+		};
+		7C2B541ECEF74BA6D758A5AF /* CollagePlacementTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = B0B5F463C615CC5D0BC79CEE /* CollagePlacementTests.swift */;
+		};
+		563E1707FF3A2B85522F6FB6 /* CornerAdjustPointTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 4EDC0D7EACEF5589212FC906 /* CornerAdjustPointTests.swift */;
+		};
 		EA066DF198A3435208957209 /* ICloudBackupControllerTests.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */;
@@ -737,6 +769,10 @@
 		B66AE45933F7D7AFCD7F92B6 /* PDFBindingTests.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */;
+		};
+		7F700400FC636BE136F218C0 /* SaveToPhotosTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */;
 		};
 		FB0B09FAE4346339FC2A7E23 /* FlatlyCore */ = {
 			isa = PBXBuildFile;
@@ -1321,6 +1357,30 @@
 			path = ZoomablePageView.swift;
 			sourceTree = "<group>";
 		};
+		D713256EEF05A62BE2B0AB0C /* CollageCanvas.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollageCanvas.swift;
+			sourceTree = "<group>";
+		};
+		02F0AE64DE9E4A137D378DDF /* CollageDesk.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollageDesk.swift;
+			sourceTree = "<group>";
+		};
+		E849597E51616F3ACABB260F /* CollageDraft.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollageDraft.swift;
+			sourceTree = "<group>";
+		};
+		5260F1F46AF22BD80555D601 /* CollagePagePicker.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollagePagePicker.swift;
+			sourceTree = "<group>";
+		};
 		C913B3C1840B7340B930DBCC /* CompressionLevel+DisplayName.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1385,6 +1445,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = QuickPDFShareModifier.swift;
+			sourceTree = "<group>";
+		};
+		3CF247CF33EC65713176A38A /* SaveToPhotosButton.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SaveToPhotosButton.swift;
 			sourceTree = "<group>";
 		};
 		C708DEF473869A35A3D3B9C7 /* ShareSheet.swift */ = {
@@ -1874,6 +1940,24 @@
 			path = ArchiveIntegrationTests.swift;
 			sourceTree = "<group>";
 		};
+		C1C56C30DBF32EA8C5A5F302 /* CollageDraftTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollageDraftTests.swift;
+			sourceTree = "<group>";
+		};
+		B0B5F463C615CC5D0BC79CEE /* CollagePlacementTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CollagePlacementTests.swift;
+			sourceTree = "<group>";
+		};
+		4EDC0D7EACEF5589212FC906 /* CornerAdjustPointTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CornerAdjustPointTests.swift;
+			sourceTree = "<group>";
+		};
 		CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -1890,6 +1974,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = PDFBindingTests.swift;
+			sourceTree = "<group>";
+		};
+		B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SaveToPhotosTests.swift;
 			sourceTree = "<group>";
 		};
 		4C1DE0B4C5B9F321A9E381AB /* FlatlyUITests.xctest */ = {
@@ -2087,6 +2177,10 @@
 		906CBE3D0AA39162884021FE /* Export */ = {
 			isa = PBXGroup;
 			children = (
+				D713256EEF05A62BE2B0AB0C /* CollageCanvas.swift */,
+				02F0AE64DE9E4A137D378DDF /* CollageDesk.swift */,
+				E849597E51616F3ACABB260F /* CollageDraft.swift */,
+				5260F1F46AF22BD80555D601 /* CollagePagePicker.swift */,
 				C913B3C1840B7340B930DBCC /* CompressionLevel+DisplayName.swift */,
 				783388EF134AAEB3F3A68E9C /* DocumentExportPicker.swift */,
 				96D99207523433460E46880A /* ExportDocumentHeader.swift */,
@@ -2098,6 +2192,7 @@
 				03322D22D2188E55F9381D83 /* PDFPasswordView.swift */,
 				A0F5CC81B274F1500EBA0A71 /* PageSizeOption+DisplayName.swift */,
 				78674C62B864C510629AD5BC /* QuickPDFShareModifier.swift */,
+				3CF247CF33EC65713176A38A /* SaveToPhotosButton.swift */,
 				C708DEF473869A35A3D3B9C7 /* ShareSheet.swift */,
 			);
 			path = Export;
@@ -2327,9 +2422,13 @@
 			isa = PBXGroup;
 			children = (
 				F3A1D5032F01FB6671C181EA /* ArchiveIntegrationTests.swift */,
+				C1C56C30DBF32EA8C5A5F302 /* CollageDraftTests.swift */,
+				B0B5F463C615CC5D0BC79CEE /* CollagePlacementTests.swift */,
+				4EDC0D7EACEF5589212FC906 /* CornerAdjustPointTests.swift */,
 				CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */,
 				2A5109EC982A7BAC31EBE831 /* ICloudSnapshotStoreTests.swift */,
 				8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */,
+				B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -2594,6 +2693,10 @@
 				3AEEB94DFC3D8EDEFA088E56 /* ToolbarCaptionLabel.swift */,
 				A00076F5E76F1F12BAF59B0A /* ToolbarCaptionLabelStyle.swift */,
 				20604BF9403D91FEDB4919D0 /* ZoomablePageView.swift */,
+				7FBD630CF0F896A0AFFCB46C /* CollageCanvas.swift */,
+				0AFA66A4C91E72996EDD475E /* CollageDesk.swift */,
+				D3612CAA3EF311060CF33AC7 /* CollageDraft.swift */,
+				E25B35394A97CBF856657D9B /* CollagePagePicker.swift */,
 				A565757F329AA437CEB2BF14 /* CompressionLevel+DisplayName.swift */,
 				00A042C747D1789BFE721A95 /* DocumentExportPicker.swift */,
 				C16765F911FBE1439209A32D /* ExportDocumentHeader.swift */,
@@ -2605,6 +2708,7 @@
 				4DDE1147DABCF85E9FCDFF13 /* PDFPasswordView.swift */,
 				FE187E3A802D3EB659B037DB /* PageSizeOption+DisplayName.swift */,
 				F858C82AE5DEB1D0C827BF9B /* QuickPDFShareModifier.swift */,
+				A5141638BD4E303AE45976A6 /* SaveToPhotosButton.swift */,
 				E1BDD788482E8E84236B26F3 /* ShareSheet.swift */,
 				9BEF395E65B57A16398B7FFB /* FileImportSelection.swift */,
 				C2234CC270DDBAF2EA0F5DF4 /* ImportFlowView.swift */,
@@ -2685,9 +2789,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				9F8BD6953D3EAFE3823F3F55 /* ArchiveIntegrationTests.swift */,
+				574E5643436942E8ED1808C3 /* CollageDraftTests.swift */,
+				7C2B541ECEF74BA6D758A5AF /* CollagePlacementTests.swift */,
+				563E1707FF3A2B85522F6FB6 /* CornerAdjustPointTests.swift */,
 				EA066DF198A3435208957209 /* ICloudBackupControllerTests.swift */,
 				38D7814538194F04310A6B5D /* ICloudSnapshotStoreTests.swift */,
 				B66AE45933F7D7AFCD7F92B6 /* PDFBindingTests.swift */,
+				7F700400FC636BE136F218C0 /* SaveToPhotosTests.swift */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

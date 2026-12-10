@@ -1,8 +1,17 @@
 import Foundation
 
 /// One of the four edges of a `Quadrilateral`; dragging its midpoint handle moves both end corners.
-enum QuadEdge: CaseIterable, Hashable, Sendable {
+enum QuadEdge: Int, CaseIterable, Hashable, Sendable {
     case top, right, bottom, left
+
+    var name: String {
+        switch self {
+        case .top: "top"
+        case .right: "right"
+        case .bottom: "bottom"
+        case .left: "left"
+        }
+    }
 
     /// The edge's end corners, in clockwise order.
     var corners: (QuadCorner, QuadCorner) {
@@ -15,12 +24,7 @@ enum QuadEdge: CaseIterable, Hashable, Sendable {
     }
 
     var accessibilityIdentifier: String {
-        switch self {
-        case .top: "edge.top"
-        case .right: "edge.right"
-        case .bottom: "edge.bottom"
-        case .left: "edge.left"
-        }
+        "edge." + name
     }
 
     var accessibilityLabel: String {

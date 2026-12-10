@@ -8,6 +8,7 @@ struct ExportPreviewPanel: View {
     let save: () -> Void
     let close: () -> Void
     @State private var selectedFile: URL?
+    @State private var savingPhotos = false
 
     var body: some View {
         NavigationStack {
@@ -46,24 +47,34 @@ struct ExportPreviewPanel: View {
                     .quickLookPreview($selectedFile, in: files.urls)
                 }
                 Divider()
-                HStack {
-                    Button(action: save) { Label("Save to Files", systemImage: "folder") }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("export.saveButton")
-                    Spacer()
-                    Button(action: share) { Label("Share", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("export.shareButton")
+                VStack(spacing: 8) {
+                    if SaveToPhotosButton.supports(files.urls) {
+                        SaveToPhotosButton(urls: files.urls, isSaving: $savingPhotos)
+                            .id(files.id)
+                            .frame(maxWidth: .infinity)
+                    }
+                    HStack {
+                        Button(action: save) { Label("Save to Files", systemImage: "folder") }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("export.saveButton")
+                        Spacer()
+                        Button(action: share) { Label("Share", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("export.shareButton")
+                    }
+                    .disabled(savingPhotos)
                 }
-                .controlSize(.large).padding()
+                .controlSize(.large).padding(.horizontal).padding(.vertical, 10)
             }
             .navigationTitle("导出成品").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("返回", action: close).accessibilityIdentifier("export.reviewBack")
+                        .disabled(savingPhotos)
                 }
             }
         }
+        .interactiveDismissDisabled(savingPhotos)
     }
 }
 

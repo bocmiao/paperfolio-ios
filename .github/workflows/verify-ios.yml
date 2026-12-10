@@ -112,6 +112,12 @@ jobs:
         run: |
           set -euo pipefail
           DEVICE=$(cat evidence/simulator.txt)
+          # Exercise the real Photos transaction with synthetic pages on this disposable simulator.
+          # Grant only the write-only Photos service. No read-library permission is requested.
+          if [[ "$CAMERA_ONLY" != "true" ]]; then
+            xcrun simctl install "$DEVICE" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app"
+            xcrun simctl privacy "$DEVICE" grant photos-add "$BUNDLE_ID_PREFIX"
+          fi
           tests=(-only-testing:FlatlyCoreTests -only-testing:PaperfolioTests
                  -only-testing:FlatlyUITests/FlatlyUITests -only-testing:FlatlyUITests/PaperfolioWorkflowTests)
           if [[ "$CAMERA_ONLY" == "true" ]]; then

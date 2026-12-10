@@ -1,12 +1,15 @@
 import Foundation
+#if canImport(CoreImage)
 import CoreGraphics
 import CoreImage
 import CoreImage.CIFilterBuiltins
+#endif
 
 /// Warps the region inside a `Quadrilateral` into a flat, axis-aligned rectangle (CIPerspectiveCorrection).
 public struct PerspectiveCorrector: Sendable {
     public init() {}
 
+    #if canImport(CoreImage)
     /// - Parameters:
     ///   - quad: normalised corners, bottom-left origin.
     ///   - focalLength35mm: the 35 mm-equivalent focal length of the uncropped camera frame `image`
@@ -18,6 +21,12 @@ public struct PerspectiveCorrector: Sendable {
     ///   the recovered aspect ratio (no side is smaller than without it).
     public func correct(_ image: CGImage, to quad: Quadrilateral, focalLength35mm: Double? = nil,
                         maxDimension: Int? = nil) throws -> CGImage {
+        if quad.hasExtraPoints {
+            try Task.checkCancellation()
+            let layout = try Self.multiPointLayout(for: quad, imageSize: CGSize(width: image.width, height: image.height),
+                                                   focalLength35mm: focalLength35mm, maxDimension: maxDimension)
+            return try layout.render(image)
+        }
         guard quad.isConvex, quad.area > 0 else { throw FlatlyCoreError.invalidQuadrilateral }
         if let maxDimension, maxDimension <= 0 { throw FlatlyCoreError.invalidImage }
         let size = CGSize(width: image.width, height: image.height)
@@ -61,6 +70,55 @@ public struct PerspectiveCorrector: Sendable {
         }
         extent = CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
         return try CIContextProvider.render(output, from: extent, colorSpace: image.rgbOutputColorSpace)
+    }
+    #endif
+
+    struct MultiPointLayout: Sendable {
+        let mesh: CropMesh
+        let width, height: Int
+        let scale: Double
+    }
+
+    /// Use each panel's own perspective and aspect estimate. A common height
+    /// (or width) preserves the larger panel's detail without stretching the seam.
+    static func multiPointLayout(for quad: Quadrilateral, imageSize size: CGSize,
+                                 focalLength35mm: Double?, maxDimension: Int?) throws -> MultiPointLayout {
+        guard var mesh = CropMesh(validating: quad) else { throw FlatlyCoreError.invalidQuadrilateral }
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              maxDimension.map({ $0 > 0 }) ?? true else { throw FlatlyCoreError.invalidImage }
+        func target(_ q: Quadrilateral) -> CGSize {
+            targetSize(for: q.scaled(to: size), imageSize: size, focalLength35mm: focalLength35mm)
+        }
+        var w: Double, h: Double
+        if let fold = mesh.fold {
+            let a = target(mesh.panels[0]), b = target(mesh.panels[1])
+            guard min(a.width, a.height, b.width, b.height) >= 1 else { throw FlatlyCoreError.invalidQuadrilateral }
+            if fold == .vertical {
+                w = Double(a.width + b.width)
+                h = Double(max(a.height, b.height))
+                mesh.positionFold(at: Double(a.width) / w)
+            } else {
+                w = Double(max(a.width, b.width))
+                h = Double(a.height + b.height)
+                mesh.positionFold(at: Double(a.height) / h)
+            }
+        } else {
+            let px = quad.scaled(to: size), base = target(quad)
+            func length(_ i: Int) -> Double {
+                let line = [px.corners[i]] + px.points(onEdge: i) + [px.corners[(i + 1) % 4]]
+                return zip(line, line.dropFirst()).reduce(0.0) { sum, pair in
+                    sum + Double(hypot(pair.0.x - pair.1.x, pair.0.y - pair.1.y))
+                }
+            }
+            w = max(Double(base.width), (length(0) + length(2)) / 2)
+            h = max(Double(base.height), (length(1) + length(3)) / 2)
+        }
+        guard w.isFinite, h.isFinite, w >= 1, h >= 1 else { throw FlatlyCoreError.invalidQuadrilateral }
+        let limit = Double(min(8192, maxDimension ?? 8192))
+        let scale = min(1, limit / max(w, h), sqrt(24_000_000 / (w * h)))
+        guard scale.isFinite, scale > 0 else { throw FlatlyCoreError.invalidImage }
+        return MultiPointLayout(mesh: mesh, width: max(1, Int((w * scale).rounded())),
+                                height: max(1, Int((h * scale).rounded())), scale: scale)
     }
 
     /// Largest accepted change of the aspect ratio by the focal-length correction. A genuine

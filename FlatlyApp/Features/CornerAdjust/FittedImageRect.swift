@@ -25,6 +25,20 @@ struct FittedImageRect: Equatable {
         CGPoint(x: normalised.x * rect.width, y: (1 - normalised.y) * rect.height)
     }
 
+    func gripPosition(for part: CropEdgeSegment, hasExtraPoints: Bool) -> CGPoint {
+        let anchor = viewPoint(part.midpoint)
+        guard hasExtraPoints else { return anchor }
+        let p = viewPoint(part.start), q = viewPoint(part.end)
+        let length = hypot(q.x - p.x, q.y - p.y)
+        guard length > 0, length < 66 else { return anchor }
+        // Clockwise in UIKit space, with the document interior to the right.
+        let normal = CGVector(dx: -(q.y - p.y) / length, dy: (q.x - p.x) / length)
+        let outside = CGPoint(x: anchor.x - normal.dx * 30, y: anchor.y - normal.dy * 30)
+        if rect.contains(outside) { return outside }
+        return CGPoint(x: min(rect.maxX, max(rect.minX, anchor.x + normal.dx * 30)),
+                       y: min(rect.maxY, max(rect.minY, anchor.y + normal.dy * 30)))
+    }
+
     /// A drag translation in view points → a normalised delta (bottom-left origin: up is +y).
     func normalisedDelta(_ translation: CGSize) -> CGVector {
         guard rect.width > 0, rect.height > 0 else { return .zero }

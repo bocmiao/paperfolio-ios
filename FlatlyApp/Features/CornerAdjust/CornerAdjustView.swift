@@ -69,15 +69,15 @@ struct CornerAdjustView: View {
                 banner(Text(hint), systemImage: "viewfinder")
                     .accessibilityIdentifier("corner.hint")
             }
-            if !quad.isConvex {
-                banner(Text("The corners must form a convex shape."), systemImage: "exclamationmark.triangle.fill")
+            if !quad.isValidCrop {
+                banner(Text("边界交叉或过窄，请调整裁边点。"), systemImage: "exclamationmark.triangle.fill")
                     .accessibilityIdentifier("corner.invalidShape")
             }
         }
         .padding(.horizontal)
         .padding(.top, 8)
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.2), value: quad.isConvex)
+        .animation(.easeInOut(duration: 0.2), value: quad.isValidCrop)
     }
 
     private func banner(_ text: Text, systemImage: String) -> some View {
@@ -110,7 +110,7 @@ struct CornerAdjustView: View {
         }
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { onConfirm(quad) }
-                .disabled(!quad.isConvex)
+                .disabled(!quad.isValidCrop)
                 .accessibilityHint(Text("Uses the outlined area as the page."))
                 .accessibilityIdentifier("corner.done")
         }
@@ -172,7 +172,7 @@ struct CornerAdjustView: View {
                     Label("Use All", systemImage: "checkmark.circle")
                 }
                 .fontWeight(.semibold)
-                .disabled(!quad.isConvex)
+                .disabled(!quad.isValidCrop)
                 .accessibilityHint(Text("Uses this outline and the detected edges for every remaining page."))
                 .accessibilityIdentifier("corner.useAll")
             }
@@ -196,6 +196,9 @@ struct CornerAdjustCanvas: View {
     let image: CGImage
     @Binding var quad: Quadrilateral
     @State private var drag: DragState?
+    @GestureState private var gestureActive = false
+    @State private var selectedPoint: QuadHandle?
+    @State private var placingPoint = false
 
     private struct DragState: Equatable {
         let handle: QuadHandle
@@ -211,6 +214,35 @@ struct CornerAdjustCanvas: View {
     // MARK: Canvas
 
     var body: some View {
+        GeometryReader { area in
+            // In a landscape phone's short review pane, give the image the full height.
+            let side = area.size.height < 265 && area.size.width > area.size.height * 1.35
+            let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                surface
+                if side {
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) { tools(compact: true) }
+                    }
+                    .frame(width: 48)
+                } else {
+                    HStack(spacing: 0) { tools(compact: false) }
+                        .frame(maxWidth: 520, minHeight: 44)
+                        .padding(.horizontal, 4)
+                }
+            }
+        }
+        .onChange(of: gestureActive) { _, active in
+            // An interrupted gesture (for example, backgrounding) can skip onEnded.
+            if !active { drag = nil }
+        }
+        .onChange(of: quad) { _, updated in
+            if let selectedPoint, !updated.extraHandles.contains(selectedPoint) { self.selectedPoint = nil }
+            placingPoint = false
+        }
+    }
+
+    private var surface: some View {
         GeometryReader { geo in
             let bounds = CGRect(origin: .zero, size: geo.size).insetBy(dx: Self.canvasInset, dy: Self.canvasInset)
             let fit = FittedImageRect(imageSize: CGSize(width: image.width, height: image.height), in: bounds)
@@ -224,22 +256,45 @@ struct CornerAdjustCanvas: View {
                 QuadDimmingShape(quad: quad)
                     .fill(Color.black.opacity(0.45), style: FillStyle(eoFill: true))
                     .overlay(QuadOverlayShape(quad: quad).stroke(outlineColor, style: StrokeStyle(lineWidth: 2, lineJoin: .round)))
+                    .overlay(SpreadGuideShape(quad: quad).stroke(.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                     .frame(width: fit.rect.width, height: fit.rect.height)
                     .position(x: fit.rect.midX, y: fit.rect.midY)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
-                ForEach(visibleEdges(in: fit), id: \.self) { edge in
-                    handleView(.edge(edge), fit: fit)
-                }
-                ForEach(QuadCorner.allCases, id: \.self) { corner in
-                    handleView(.corner(corner), fit: fit)
+                if placingPoint {
+                    ForEach(quad.availableSegments) { part in
+                        insertionButton(part, fit: fit)
+                    }
+                } else {
+                    ForEach(visibleEdges(in: fit), id: \.self) { edge in
+                        let anchor = fit.viewPoint(QuadHandle.edge(edge).point(in: quad))
+                        let grip = gripPosition(edge, fit: fit)
+                        if grip != anchor {
+                            Path { path in
+                                path.move(to: anchor)
+                                path.addLine(to: grip)
+                            }
+                            .stroke(.white, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                        handleView(.edge(edge), fit: fit)
+                    }
+                    ForEach(quad.extraHandles, id: \.self) { point in
+                        handleView(point, fit: fit)
+                    }
+                    ForEach(QuadCorner.allCases, id: \.self) { corner in
+                        handleView(.corner(corner), fit: fit)
+                    }
                 }
 
                 if let drag {
                     let normalised = drag.handle.point(in: quad)
-                    MagnifierLoupe(image: image, displayedSize: fit.rect.size, focus: fit.localPoint(normalised), quad: quad)
-                        .position(MagnifierLoupe.center(for: fit.viewPoint(normalised), in: geo.size))
+                    let diameter = MagnifierLoupe.diameter(in: geo.size)
+                    MagnifierLoupe(image: image, displayedSize: fit.rect.size, focus: fit.localPoint(normalised),
+                                   quad: quad, diameter: diameter)
+                        .position(MagnifierLoupe.center(for: fit.viewPoint(normalised), in: geo.size, diameter: diameter))
                         .transition(.opacity.combined(with: .scale(scale: 0.6)))
                 }
             }
@@ -252,36 +307,58 @@ struct CornerAdjustCanvas: View {
 
     private func handleView(_ handle: QuadHandle, fit: FittedImageRect) -> some View {
         let point = handle.point(in: quad)
-        return CornerHandle(style: handle.isCorner ? .corner : .edge, isActive: drag?.handle == handle, angle: edgeAngle(handle, fit: fit))
+        return CornerHandle(style: handle.style, isActive: drag?.handle == handle || selectedPoint == handle,
+                            angle: edgeAngle(handle, fit: fit))
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.canvasSpace))
+                    .updating($gestureActive) { _, active, _ in active = true }
                     .onChanged { value in
                         let start: Quadrilateral
                         if let drag, drag.handle == handle {
                             start = drag.startQuad
                         } else {
+                            guard drag == nil else { return }
                             start = quad
+                            selectedPoint = handle.isExtra ? handle : nil
                             drag = DragState(handle: handle, startQuad: quad)
                         }
-                        quad = start.moving(handle, by: fit.normalisedDelta(value.translation))
+                        let moved = start.moving(handle, by: fit.normalisedDelta(value.translation))
+                        // Keep a control point on its own segment instead of crossing its neighbour.
+                        if !handle.isExtra || moved.isValidCrop || !start.isValidCrop { quad = moved }
                     }
-                    .onEnded { _ in drag = nil }
+                    .onEnded { _ in if drag?.handle == handle { drag = nil } }
             )
             .accessibilityElement()
             .accessibilityLabel(Text(handle.accessibilityLabel))
             .accessibilityValue(Text("\(percent(point.x)) percent from left, \(percent(1 - point.y)) percent from top"))
             .accessibilityHint(Text("Drag to adjust the document outline, or use the actions to move it."))
             .accessibilityIdentifier(handle.accessibilityIdentifier)
+            .accessibilityAddTraits(selectedPoint == handle ? .isSelected : [])
             .accessibilityActions {
+                if handle.isExtra {
+                    Button("删除点") { remove(handle) }
+                }
                 Button("Move up") { nudge(handle, dx: 0, dy: Self.nudgeStep) }
                 Button("Move down") { nudge(handle, dx: 0, dy: -Self.nudgeStep) }
                 Button("Move left") { nudge(handle, dx: -Self.nudgeStep, dy: 0) }
                 Button("Move right") { nudge(handle, dx: Self.nudgeStep, dy: 0) }
             }
-            .position(fit.viewPoint(point))
+            .position(position(handle, fit: fit))
     }
 
-    /// Edge handles are hidden when the edge is too short on screen to fit them between the corners.
+    private func position(_ handle: QuadHandle, fit: FittedImageRect) -> CGPoint {
+        if case .edge(let edge) = handle { return gripPosition(edge, fit: fit) }
+        return fit.viewPoint(handle.point(in: quad))
+    }
+
+    /// Keep the whole-edge grip reachable even after subdividing a short edge.
+    /// A leader connects an offset grip to the true point shown in the loupe.
+    private func gripPosition(_ edge: QuadEdge, fit: FittedImageRect) -> CGPoint {
+        let part = quad.gripSegment(on: edge)
+        return fit.gripPosition(for: part, hasExtraPoints: !quad.points(onEdge: edge.rawValue).isEmpty)
+    }
+
+    /// Preserve the original four-corner visibility rule when extra points are added.
     private func visibleEdges(in fit: FittedImageRect) -> [QuadEdge] {
         QuadEdge.allCases.filter { edge in
             // Never remove the handle being dragged, or its gesture would be cancelled mid-drag.
@@ -294,24 +371,126 @@ struct CornerAdjustCanvas: View {
 
     private func edgeAngle(_ handle: QuadHandle, fit: FittedImageRect) -> Angle {
         guard case .edge(let edge) = handle else { return .zero }
-        let (a, b) = edge.corners
-        let p = fit.viewPoint(quad[a]), q = fit.viewPoint(quad[b])
+        let part = quad.gripSegment(on: edge)
+        let p = fit.viewPoint(part.start), q = fit.viewPoint(part.end)
         return .radians(atan2(q.y - p.y, q.x - p.x))
     }
 
     private func nudge(_ handle: QuadHandle, dx: CGFloat, dy: CGFloat) {
-        quad = quad.moving(handle, by: CGVector(dx: dx, dy: dy))
+        let moved = quad.moving(handle, by: CGVector(dx: dx, dy: dy))
+        if !handle.isExtra || moved.isValidCrop || !quad.isValidCrop { quad = moved }
+        selectedPoint = handle.isExtra ? handle : nil
     }
 
     private func percent(_ value: CGFloat) -> Int { Int((value * 100).rounded()) }
 
-    private var outlineColor: Color { quad.isConvex ? Color.accentColor : Color.red }
+    private var outlineColor: Color { quad.isValidCrop ? Color.accentColor : Color.red }
+
+    // MARK: Extra points
+
+    @ViewBuilder private func tools(compact: Bool) -> some View {
+        if placingPoint {
+            if !compact {
+                Text("点按边线上的加号，选择要调整的位置。")
+                    .font(.footnote)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity)
+            }
+            tool("Cancel", icon: "xmark.circle", id: "corner.addPoint", compact: compact) { placingPoint = false }
+                .frame(maxWidth: compact ? 48 : 76)
+        } else {
+            if let current = quad.spreadLayout {
+                tool(current == .leftRight ? "切换为上下两页" : "切换为左右两页",
+                     icon: current == .leftRight ? "rectangle.split.1x2" : "rectangle.split.2x1",
+                     id: "corner.flipSpread", compact: compact) { applySpread(current.opposite) }
+                    .disabled(!quad.isConvex)
+            } else {
+                tool("双页六点", icon: "book", id: "corner.sixPoints", compact: compact) {
+                    applySpread(quad.suggestedSpread(in: CGSize(width: image.width, height: image.height)))
+                }
+                .disabled(!quad.isConvex)
+            }
+            tool("加裁边点", icon: "plus.circle", id: "corner.addPoint", compact: compact) {
+                placingPoint = true
+            }
+            .disabled(!quad.isValidCrop || quad.availableSegments.isEmpty)
+            if quad.hasExtraPoints {
+                tool("删除点", icon: "minus.circle", id: "corner.removePoint", compact: compact) {
+                    if let selectedPoint { remove(selectedPoint) }
+                }
+                .disabled(selectedPoint == nil)
+                tool("恢复四角", icon: "viewfinder", id: "corner.fourCorners", compact: compact) {
+                    quad.resetExtraPoints()
+                    selectedPoint = nil
+                }
+            }
+        }
+    }
+
+    private func tool(_ title: LocalizedStringKey, icon: String, id: String, compact: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 17, weight: .medium))
+                if !compact {
+                    Text(title).font(.caption).lineLimit(1).minimumScaleFactor(0.72)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                }
+            }
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(drag != nil)
+        .accessibilityLabel(Text(title))
+        .accessibilityIdentifier(id)
+    }
+
+    private func applySpread(_ layout: CropSpreadLayout) {
+        let updated = quad.spread(layout)
+        quad = updated
+        selectedPoint = updated.extraHandles.first
+    }
+
+    private func remove(_ handle: QuadHandle) {
+        quad = quad.removingPoint(handle)
+        selectedPoint = nil
+    }
+
+    private func insertionButton(_ part: CropEdgeSegment, fit: FittedImageRect) -> some View {
+        Button {
+            guard let updated = quad.addingPoint(on: part.edge, segment: part.index) else { return }
+            quad = updated
+            selectedPoint = part.id
+            placingPoint = false
+        } label: {
+            Image(systemName: "plus.circle.fill")
+                .font(.system(size: 27, weight: .semibold))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.black, .yellow)
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(part.edge.accessibilityLabel)第 \(part.index + 1) 段加点"))
+        .accessibilityIdentifier("corner.segment.\(part.edge.name).\(part.index + 1)")
+        .position(fit.viewPoint(part.midpoint))
+    }
 
 }
 
 private extension QuadHandle {
-    var isCorner: Bool {
-        if case .corner = self { return true }
+    var isExtra: Bool {
+        if case .extra = self { return true }
         return false
+    }
+
+    var style: CornerHandle.Style {
+        switch self {
+        case .corner: .corner
+        case .edge: .edge
+        case .extra: .extra
+        }
     }
 }

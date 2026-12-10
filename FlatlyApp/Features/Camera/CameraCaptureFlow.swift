@@ -237,7 +237,7 @@ struct CaptureBatchReview: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存 \(pages.count) 页") {
-                            if let invalid = pages.shots.firstIndex(where: { draft.outlines[$0.id]?.isConvex == false }) {
+                            if let invalid = pages.shots.firstIndex(where: { draft.outlines[$0.id]?.isValidCrop == false }) {
                                 draft.selection = pages.shots[invalid].id
                                 preview = false
                                 draft.error = "请先调整第 \(invalid + 1) 页的边界，或使用「重置边界」。"
@@ -402,7 +402,7 @@ private struct CaptureReviewPage: View {
         Group {
             if let page, let source {
                 let quad = outline ?? page.detection.quad
-                if preview && quad.isConvex {
+                if preview && quad.isValidCrop {
                     CaptureProofImage(source: source, focalLength35mm: page.focalLength35mm,
                                       quad: quad, number: index + 1, quality: quality)
                         .id(quad)
@@ -411,7 +411,7 @@ private struct CaptureReviewPage: View {
                         CornerAdjustCanvas(image: source, quad: Binding(get: { outline ?? page.detection.quad },
                                                                         set: { outline = $0 }))
                         Text(instruction(for: page, quad: quad))
-                            .font(.footnote).foregroundStyle(quad.isConvex ? Color.secondary : .red)
+                            .font(.footnote).foregroundStyle(quad.isValidCrop ? Color.secondary : .red)
                             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 18) {
                             Button("重置边界") { outline = nil }
@@ -451,7 +451,8 @@ private struct CaptureReviewPage: View {
     }
 
     private func instruction(for page: CameraPageQueue.Page, quad: Quadrilateral) -> String {
-        if !quad.isConvex { return "边界交叉或过窄，请拖动角点，或重置边界。" }
+        if !quad.isValidCrop { return String(localized: "边界交叉或过窄，请调整裁边点或重置边界。") }
+        if quad.hasExtraPoints { return String(localized: "将裁边点拖到折痕与纸边相交的位置，再查看成品预览。") }
         if systemScan { return "拖动角点可微调系统扫描保留的页面范围。" }
         if page.detection.source == .fullFrame { return "未检测到纸张边缘，请把角点拖到纸张四角。" }
         return "拖动角点或边线，调整纸张范围。"

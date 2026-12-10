@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// Four corners of a document in **normalised** coordinates (0...1) with the origin at the
 /// **bottom-left**, matching Vision's convention.
@@ -8,12 +10,64 @@ public struct Quadrilateral: Sendable, Hashable, Codable {
     public var topRight: CGPoint
     public var bottomRight: CGPoint
     public var bottomLeft: CGPoint
+    // Nil preserves the exact four-key representation of older documents.
+    private var edgePoints: [[CGPoint]]?
+    public static let maxExtraPointsPerEdge = 3
+
+    public var hasExtraPoints: Bool { edgePoints != nil }
+
+    /// Additional vertices only, following TL → TR → BR → BL → TL.
+    public func points(onEdge edge: Int) -> [CGPoint] {
+        guard (0..<4).contains(edge) else { return [] }
+        return edgePoints?[edge] ?? []
+    }
+
+    public mutating func setPoints(_ points: [CGPoint], onEdge edge: Int) {
+        guard (0..<4).contains(edge) else { return }
+        var edges = edgePoints ?? Array(repeating: [], count: 4)
+        edges[edge] = Array(points.prefix(Self.maxExtraPointsPerEdge))
+        edgePoints = edges.allSatisfy(\.isEmpty) ? nil : edges
+    }
+
+    public mutating func resetExtraPoints() { edgePoints = nil }
+
+    public var outlinePoints: [CGPoint] {
+        guard let edgePoints else { return corners }
+        return corners.enumerated().flatMap { [$0.element] + edgePoints[$0.offset] }
+    }
+
+    /// Keep the four corner turns strict. Interior handles may be concave as long as
+    /// the complete outline and the inverse warp are both free of folds.
+    public var isValidCrop: Bool {
+        guard isConvex, outlinePoints.allSatisfy({
+            (0...1).contains($0.x) && (0...1).contains($0.y)
+        }) else { return false }
+        return !hasExtraPoints || CropMesh(validating: self) != nil
+    }
 
     public init(topLeft: CGPoint, topRight: CGPoint, bottomRight: CGPoint, bottomLeft: CGPoint) {
         self.topLeft = topLeft
         self.topRight = topRight
         self.bottomRight = bottomRight
         self.bottomLeft = bottomLeft
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case topLeft, topRight, bottomRight, bottomLeft, edgePoints
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(topLeft: try c.decode(CGPoint.self, forKey: .topLeft),
+                  topRight: try c.decode(CGPoint.self, forKey: .topRight),
+                  bottomRight: try c.decode(CGPoint.self, forKey: .bottomRight),
+                  bottomLeft: try c.decode(CGPoint.self, forKey: .bottomLeft))
+        if let edges = try c.decodeIfPresent([[CGPoint]].self, forKey: .edgePoints) {
+            guard edges.count == 4, edges.allSatisfy({ $0.count <= Self.maxExtraPointsPerEdge }) else {
+                throw DecodingError.dataCorruptedError(forKey: .edgePoints, in: c, debugDescription: "Invalid crop edge count")
+            }
+            if !edges.allSatisfy(\.isEmpty) { edgePoints = edges }
+        }
     }
 
     /// The whole image.
@@ -35,10 +89,10 @@ public struct Quadrilateral: Sendable, Hashable, Codable {
 
     /// Unsigned area (shoelace formula).
     public var area: CGFloat {
-        let p = corners
+        let p = outlinePoints
         var sum: CGFloat = 0
-        for i in 0..<4 {
-            let a = p[i], b = p[(i + 1) % 4]
+        for i in p.indices {
+            let a = p[i], b = p[(i + 1) % p.count]
             sum += a.x * b.y - b.x * a.y
         }
         return abs(sum) / 2
@@ -64,14 +118,18 @@ public struct Quadrilateral: Sendable, Hashable, Codable {
     /// Multiplies every corner by `size`, keeping the bottom-left origin.
     public func scaled(to size: CGSize) -> Quadrilateral {
         func s(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
-        return Quadrilateral(topLeft: s(topLeft), topRight: s(topRight), bottomRight: s(bottomRight), bottomLeft: s(bottomLeft))
+        var result = Quadrilateral(topLeft: s(topLeft), topRight: s(topRight), bottomRight: s(bottomRight), bottomLeft: s(bottomLeft))
+        result.edgePoints = edgePoints?.map { $0.map(s) }
+        return result
     }
 
     /// Converts between bottom-left and top-left origin (y' = 1 - y). Corner names stay meaningful
     /// in both systems: `topLeft` is still the visual top-left after flipping.
     public func flippedVertically() -> Quadrilateral {
         func f(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: 1 - p.y) }
-        return Quadrilateral(topLeft: f(topLeft), topRight: f(topRight), bottomRight: f(bottomRight), bottomLeft: f(bottomLeft))
+        var result = Quadrilateral(topLeft: f(topLeft), topRight: f(topRight), bottomRight: f(bottomRight), bottomLeft: f(bottomLeft))
+        result.edgePoints = edgePoints?.map { $0.map(f) }
+        return result
     }
 
     /// Orders four arbitrary points into top-left, top-right, bottom-right, bottom-left

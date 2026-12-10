@@ -23,7 +23,9 @@ struct MagnifierLoupe: View {
                         .resizable()
                         .interpolation(.high)
                     QuadOverlayShape(quad: quad)
-                        .stroke(Color.accentColor, lineWidth: 2)
+                        .stroke(quad.isValidCrop ? Color.accentColor : Color.red, lineWidth: 2)
+                    SpreadGuideShape(quad: quad)
+                        .stroke(.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 }
                 .frame(width: zoomedSize.width, height: zoomedSize.height)
                 .offset(x: zoomedSize.width / 2 - focus.x * zoom, y: zoomedSize.height / 2 - focus.y * zoom)
@@ -46,17 +48,23 @@ struct MagnifierLoupe: View {
         .shadow(color: .black, radius: 1)
     }
 
-    /// Where to centre the loupe for a finger at `point` inside a container of `size`:
-    /// above the finger, or below it when there is no room at the top; kept on screen horizontally.
+    static func diameter(in size: CGSize) -> CGFloat {
+        max(0, min(120, min(size.width, size.height) - 16))
+    }
+
+    /// Prefer a vertical offset. In a short pane, move to the side of the finger
+    /// with the most available room so the lens never covers the toolbar.
     static func center(for point: CGPoint, in size: CGSize, diameter: CGFloat = 120) -> CGPoint {
-        let gap: CGFloat = 56
-        let margin: CGFloat = 8
-        let radius = diameter / 2
-        var y = point.y - gap - radius
-        if y - radius < margin { y = point.y + gap + radius }
-        let minX = radius + margin
-        let maxX = max(minX, size.width - radius - margin)
-        let x = min(max(point.x, minX), maxX)
-        return CGPoint(x: x, y: y)
+        let radius = min(diameter, Self.diameter(in: size)) / 2
+        let inset = radius + 8
+        let offset = radius + 56
+        func clamped(_ value: CGFloat, length: CGFloat) -> CGFloat {
+            length < 2 * inset ? length / 2 : min(max(inset, value), length - inset)
+        }
+        let x = clamped(point.x, length: size.width)
+        if point.y - offset >= inset { return CGPoint(x: x, y: point.y - offset) }
+        if point.y + offset <= size.height - inset { return CGPoint(x: x, y: point.y + offset) }
+        let adjacent = point.x < size.width / 2 ? point.x + offset : point.x - offset
+        return CGPoint(x: clamped(adjacent, length: size.width), y: clamped(point.y, length: size.height))
     }
 }

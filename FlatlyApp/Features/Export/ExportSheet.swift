@@ -45,6 +45,28 @@ struct ExportSheet: View {
 
                 compressionOptions
 
+                if format != .pdf, pageCount > 0 {
+                    Section {
+                        NavigationLink {
+                            CollageDesk(document: document, initialMode: .idCard, pageRange: pageRange,
+                                        initialFormat: format == .png ? .png : .jpeg)
+                        } label: {
+                            Label("证件正反面拼成一张", systemImage: "person.text.rectangle")
+                        }
+                        .accessibilityIdentifier("export.idCard")
+                        NavigationLink {
+                            CollageDesk(document: document, initialMode: pageCount > 2 ? .grid : .vertical,
+                                        pageRange: pageRange, initialFormat: format == .png ? .png : .jpeg)
+                        } label: {
+                            Label("手动拼图", systemImage: "square.grid.2x2")
+                        }
+                        .accessibilityIdentifier("export.collage")
+                    } footer: {
+                        Text("逐页导出或拼成一张后，均可在成品页保存到相册。")
+                    }
+                    .disabled(!validRange(count: pageCount) || exportTask != nil)
+                }
+
                 if pageCount > 1 {
                     Section("导出页码") {
                         TextField("全部页面", text: $pageRange)
@@ -88,7 +110,7 @@ struct ExportSheet: View {
                 .controlSize(.large)
                 .disabled(!validRange(count: pageCount) || exportTask != nil)
                 .accessibilityIdentifier("export.actionButton")
-                .accessibilityHint("生成后可查看文件大小、预览、分享或存储到文件。")
+                .accessibilityHint(format == .pdf ? Text("生成后可查看文件大小、预览、分享或存储到文件。") : Text("预览后可保存到相册、分享或存储到文件。"))
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .background(Color.scanCanvas)
