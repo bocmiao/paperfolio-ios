@@ -220,7 +220,7 @@ struct ExportSheet: View {
                 HStack(spacing: 2) {
                     ForEach(ExportTier.allCases, id: \.self) { tier in
                         let measured = staging.plan == plan ? staging.measurements[tier] : nil
-                        let bytes = measured ?? plan?.estimate(tier)
+                        let bytes = plan?.estimate(tier, using: staging.plan == plan ? staging.measurements : [:])
                         let value = bytes.map { (measured == nil ? "约 " : "") + MeasuredExport.sizeLabel($0) } ?? "—"
                         Text(value)
                             .font(.caption.weight(.medium)).monospacedDigit()
@@ -320,7 +320,7 @@ struct ExportSheet: View {
                 let isCurrent = staging.plan == plan
                 let chosen = isCurrent ? staging.actualTier ?? plan.tier : plan.tier
                 let measured = isCurrent ? staging.staged?.totalBytes : nil
-                let estimated = plan.estimate(plan.tier)
+                let estimated = plan.estimate(plan.tier, using: isCurrent ? staging.measurements : [:])
                 let over = isCurrent && staging.exceedsLimit
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(plan.pages.count) 页 · \(plan.fileCount) 个文件")

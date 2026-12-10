@@ -169,7 +169,28 @@ struct ExportPlan: Equatable, Sendable {
     var pages: [Page] { sources.flatMap(\.pages) }
     var fileCount: Int { format == .pdf ? sources.count : pages.count }
 
-    func estimate(_ tier: ExportTier) -> Int64? {
+    /// Generic bytes-per-pixel estimates can overstate text-heavy pages by several
+    /// times. Calibrate other tiers against this very document as measurements arrive.
+    /// A measured file always wins, including unusual non-monotonic encoder results.
+    func estimate(_ tier: ExportTier, using measurements: [ExportTier: Int64] = [:]) -> Int64? {
+        if let measured = measurements[tier] { return measured }
+        guard let target = pixelEstimate(tier) else { return nil }
+        let nearest = ExportTier.allCases.filter { measurements[$0] != nil }.min {
+            abs($0.rawValue - tier.rawValue) < abs($1.rawValue - tier.rawValue)
+        }
+        guard let anchor = nearest, let actual = measurements[anchor], actual > 0,
+              let baseline = pixelEstimate(anchor), baseline > 0 else { return target }
+        let value = (Double(target) / Double(baseline) * Double(actual)).rounded()
+        guard value.isFinite, value < Double(Int64.max) else { return nil }
+        return max(1, Int64(value))
+    }
+
+    func sameOutputContent(as other: Self) -> Bool {
+        sources == other.sources && range == other.range && format == other.format &&
+            pageSize == other.pageSize && searchable == other.searchable && password == other.password
+    }
+
+    private func pixelEstimate(_ tier: ExportTier) -> Int64? {
         var bytes: Int64 = 0
         for page in pages {
             let value = ExportSizeEstimate.bytes(width: page.width, height: page.height,
@@ -205,8 +226,13 @@ final class ExportStaging {
 
     func update(_ next: ExportPlan?, services: AppServices) {
         guard plan != next else { return }
+        let previousMeasurements = measurements
+        let old = plan
         cancel()
         plan = next
+        if let old, let next, old.sameOutputContent(as: next) {
+            measurements = previousMeasurements
+        }
         // No speculative OCR. A searchable export may only start from the explicit action.
         guard let next, !next.searchable, !next.pages.contains(where: \.rendering) else { return }
         start(next, services: services, debounce: true)
@@ -262,7 +288,6 @@ final class ExportStaging {
 
     private func start(_ next: ExportPlan, services: AppServices, debounce: Bool) {
         previewFailed = false
-        measurements = [:]
         actualTier = nil
         job = Task {
             var best: MeasuredExport?

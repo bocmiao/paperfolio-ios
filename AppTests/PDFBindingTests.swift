@@ -670,6 +670,11 @@ extension PDFBindingTests {
         XCTAssertFalse(staging.recognizing)
         let plan = ExportPlan(sources: sources, range: "", format: .pdf, pageSize: .a4, tier: .balanced,
                               limit: 1, searchable: false, password: "sample")
+        let known: [ExportTier: Int64] = [.balanced: 425_000]
+        XCTAssertEqual(plan.estimate(.balanced, using: known), 425_000)
+        XCTAssertLessThan(try XCTUnwrap(plan.estimate(.compact, using: known)), 425_000)
+        XCTAssertGreaterThan(try XCTUnwrap(plan.estimate(.full, using: known)), 425_000)
+        XCTAssertEqual(plan.estimate(.compact, using: [.balanced: 425_000, .compact: 281_333]), 281_333)
         staging.update(plan, services: services)
         for _ in 0..<400 {
             if staging.staged != nil || staging.previewFailed { break }
