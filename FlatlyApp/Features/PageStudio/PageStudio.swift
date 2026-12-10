@@ -349,8 +349,21 @@ struct PageStudio: View {
                         Text(notice).lineLimit(2)
                         Spacer(minLength: 4)
                         if let copyID {
-                            NavigationLink("打开副本", value: copyID).fixedSize()
-                                .accessibilityIdentifier("studio.openCopy")
+                            // Studio is pushed as a local destination. Keep the copy on that
+                            // stack too, so Back returns to this preview and its settings.
+                            NavigationLink {
+                                if let copy = services.store.document(id: copyID) {
+                                    DocumentDetailView(document: copy)
+                                } else {
+                                    ContentUnavailableView("Document not found", systemImage: "doc.questionmark",
+                                                           description: Text("It may have been deleted."))
+                                }
+                            } label: {
+                                Text("打开副本").fontWeight(.semibold)
+                                    .fixedSize().padding(.horizontal, 6)
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("studio.openCopy")
                         }
                     }.font(.footnote)
                 }

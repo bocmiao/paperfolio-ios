@@ -499,10 +499,24 @@ final class PaperfolioWorkflowTests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 40))
         expectUIState(open, ready)
         open.tap()
-        expectUIState(app.buttons["document.pageCard.1"], ready)
-        XCTAssertFalse(app.buttons["document.pageCard.2"].exists, "The saved single-page copy must stay whole.")
-        XCTAssertTrue(studio.waitForExistence(timeout: 10))
+        func pageCard(_ number: Int) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "document.pageCard.\(number)").firstMatch
+        }
+        let first = pageCard(1)
+        guard studio.waitForExistence(timeout: 15), first.waitForExistence(timeout: 10) else {
+            capture(app, name: "37-打开副本导航异常")
+            XCTFail("Opening the saved copy should show a document and its first page.")
+            return
+        }
+        expectUIState(first, ready)
+        XCTAssertFalse(pageCard(2).exists, "The saved single-page copy must stay whole.")
         capture(app, name: "37-整页副本保存后打开")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "Back should return to the studio.")
+        XCTAssertTrue(whole.isSelected)
+        app.navigationBars["页面处理"].buttons.firstMatch.tap()
+        XCTAssertTrue(pageCard(4).waitForExistence(timeout: 10),
+                      "The four-page original must remain intact.")
     }
 
     @MainActor func testPageCanBeInspectedWhileReordering() {
