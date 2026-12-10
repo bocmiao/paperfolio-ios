@@ -72,9 +72,14 @@ enum DocumentDetailRaster {
                     // gradually, and darken only the ink side of fine edges. Keep
                     // the same headroom in all channels, even on pale red stamps.
                     let stock = (value - 110) * value * (255 - value) / 86000
-                    let inkGain = min(26, ink + max(0, mean - value - 9) / 8)
+                    // Taper amplification of low-level paper grain. The small
+                    // shoulder preserves highlight texture even when only the
+                    // red channel is close to white on a strongly coloured seal.
+                    let support = min(12, max(0, mean - value - 2))
+                    let inkGain = min(26, ink * support / 12 + max(0, mean - value - 9) / 8)
                     let change = stock + lift / 2 - inkGain
-                    let delta = max(-minimum * 3 / 4, min((255 - maximum) / 2, change))
+                    let headroom = max(0, 240 - maximum) / 2
+                    let delta = max(-minimum * 3 / 4, min(headroom, change))
                     // A small chroma adjustment follows existing red ink only.
                     // A grey stroke crossing the seal must stay grey.
                     let red = max(0, r - max(g, b) - 16)

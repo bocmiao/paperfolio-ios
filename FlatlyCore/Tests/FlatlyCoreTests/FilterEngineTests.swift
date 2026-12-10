@@ -31,7 +31,7 @@ struct FilterEngineTests {
             #expect(Int(rgba[red]) - Int(rgba[red+1]) >= 40)
             #expect(rgba[red] < 235 && rgba[ink] < 77)
             #expect(rgba[ink] == rgba[ink+1] && rgba[ink+1] == rgba[ink+2])
-            #expect(rgba[(y * width + 100) * 4] <= 250)
+            #expect(rgba[(y * width + 100) * 4] == 245)
         }
     }
 
