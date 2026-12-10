@@ -140,6 +140,29 @@ jobs:
           if [ -d "$RUNNER_TEMP/Paperfolio.xcresult" ]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Paperfolio.xcresult" > evidence/simulator-summary.json || true
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Paperfolio.xcresult" --output-path evidence/screens || true
+            # Keep diagnostic payloads private. Report only known project symbols and test identifiers.
+            python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path("evidence")
+          summary = root / "simulator-summary.json"
+          if summary.exists() and summary.stat().st_size:
+              for failure in json.loads(summary.read_text()).get("testFailures", []):
+                  name = failure.get("testName", "")
+                  if re.fullmatch(r"[A-Za-z0-9_./() -]{1,180}", name):
+                      print("Unsuccessful simulator test:", name)
+          for path in (root / "screens").glob("*.ips"):
+              try:
+                  text = path.read_text()
+                  crash = json.loads(text.split("\n", 1)[-1])
+                  for thread in crash.get("threads", []):
+                      if not thread.get("triggered"): continue
+                      for frame in thread.get("frames", [])[:16]:
+                          symbol = frame.get("symbol", "")
+                          names = re.findall(r"\b(?:CropRaster|CropMesh|PerspectiveCorrector|MultiPointLayout|PhotoExportWriter|PhotoSaveModel|CollageExporter|CGContext|CGImage)\b", symbol)
+                          if names: print("Simulator crash frame:", " ".join(names), int(frame.get("sourceLine") or 0))
+              except (OSError, ValueError, TypeError):
+                  pass
+          PY
           fi
           if [ -d "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" ]; then
             ditto -c -k --keepParent "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Paperfolio.app" evidence/Paperfolio-simulator.zip

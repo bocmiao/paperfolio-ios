@@ -58,6 +58,9 @@ private struct PhotoSaveControl: View {
             case .saved(let count):
                 Label("已保存 \(count) 张", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("已保存 \(count) 张"))
+                    .accessibilityValue(Text(verbatim: String(count)))
                     .accessibilityIdentifier("export.saveToPhotos.saved")
             }
         }

@@ -217,6 +217,25 @@ struct MultiPointCropTests {
     }
 
     #if canImport(CoreImage)
+    @Test func oddSizedSpreadKeepsOrientationAndOwnsItsFinalPixels() throws {
+        let image = try autoreleasepool {
+            let source = Synthetic.image(width: 727, height: 519, background: Synthetic.gray(1)) { ctx in
+                ctx.setFillColor(Synthetic.red)
+                ctx.fill(CGRect(x: 85, y: 285, width: 240, height: 160))
+                ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: 401, y: 64, width: 240, height: 170))
+            }
+            return try PerspectiveCorrector().correct(source, to: spread(vertical: true, bend: 0.06),
+                                                      maxDimension: 479)
+        }
+        let copy = Bitmap(image)
+        #expect(copy.width == 479)
+        #expect(copy[copy.width / 4, copy.height / 4].isRed)
+        let lower = copy[copy.width * 3 / 4, copy.height * 3 / 4]
+        #expect(lower.b > 200 && lower.r < 30 && lower.a == 255)
+        #expect(copy[copy.width / 2, copy.height / 2].luminance > 240)
+    }
+
     @Test func correctedSpreadKeepsWhitePaperAndHonoursCap() throws {
         for vertical in [true, false] {
             let size = 720

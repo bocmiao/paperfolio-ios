@@ -217,6 +217,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         album.tap()
         let saved = app.descendants(matching: .any).matching(identifier: "export.saveToPhotos.saved").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 35), "PhotoKit should finish the multi-page PNG transaction.")
+        XCTAssertEqual(saved.value as? String, "4")
         XCTAssertTrue(saved.label.contains("4"), saved.label)
         capture(app, name: "29-图片保存到相册")
         #endif
@@ -500,6 +501,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         photo.tap()
         let saved = app.descendants(matching: .any).matching(identifier: "export.saveToPhotos.saved").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        XCTAssertEqual(saved.value as? String, "1")
         #endif
         app.buttons["export.reviewBack"].tap()
         for key in ["vertical", "horizontal", "grid", "freeform"] {
@@ -626,7 +628,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         capture(app, name: "33-双页六点裁边")
         app.segmentedControls["scan.review.mode"].buttons["成品预览"].tap()
         let proof = app.descendants(matching: .any).matching(identifier: "scan.review.proof").firstMatch
-        XCTAssertTrue(proof.waitForExistence(timeout: 20))
+        XCTAssertTrue(proof.waitForExistence(timeout: 20), "Unable to open folded spread preview. App state: \(app.state.rawValue)")
         XCTAssertGreaterThan(proof.frame.width, app.frame.width * 0.7)
         XCTAssertGreaterThan(proof.frame.height, app.frame.height * 0.35)
         capture(app, name: "18-扫描成品整页预览")

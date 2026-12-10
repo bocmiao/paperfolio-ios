@@ -1,6 +1,6 @@
 import Foundation
 
-/// Top-row-first RGBA inverse rasterizer. Both backends use the same half-open
+/// Top-row-first RGBA inverse rasterizer. All panels use the same half-open
 /// pixel ownership rule: a seam passes through two adjacent tiles, never a gap.
 struct CropRaster: Sendable {
     struct Tile: Sendable {
