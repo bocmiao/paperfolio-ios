@@ -71,16 +71,21 @@ struct PhotoCoverage: Sendable {
         let spread = levels.filter { $0 * 100 >= n }.count
         let lowKey = levels[0] * 4 > n && pale * 20 < n && spread >= 7 &&
             rich * 12 >= tiles.count && chromatic * 5 >= n
+        // Security patterns, yellowed paper and uneven illumination can make
+        // nearly every tile colourful. Look for repeated dark, narrow strokes
+        // on a common light ground before treating the whole page as a photo.
+        let printed = chromatic * 5 >= n && hasPrintedStructure(tones, width: width, height: height)
+        let fullColour = chromatic * 100 >= n * 45 && pale * 100 < n * 32 && spread >= 6 &&
+            (rich * 8 >= tiles.count || chromatic * 100 >= n * 78 && spread >= 7)
         if lowKey || largest >= 0.115 || (largest >= 0.038 && pale * 3 < n && chromatic * 5 > n) ||
-            (chromatic * 100 >= n * 45 && pale * 100 < n * 32 && spread >= 6 &&
-             (rich * 8 >= tiles.count || chromatic * 100 >= n * 78 && spread >= 7)) {
+            (fullColour && !printed) {
             return .photograph
         }
 
         // Require an island of continuous tone, not an isolated coloured logo.
         // A document can include a rotated portrait or a photo too small for Vision.
         var core = [Int]()
-        if rich >= 5 {
+        if rich >= 5 && !printed {
             for ty in 0..<rows {
                 for tx in 0..<cols where tiles[ty * cols + tx] {
                     var hits = 0
@@ -94,7 +99,16 @@ struct PhotoCoverage: Sendable {
         // Small prints occupy too little of a form to affect the global histogram.
         // Keep their whole photograph together, even when the face is tiny, in
         // profile, or almost completely in shade.
-        let prints = try photoPrints(tones, width: width, height: height)
+        let prints: [CGRect]
+        if printed {
+            // A single near-white cutoff joins a faded print to all of the paper.
+            // Recover compact dark and light photographs on either side of the fold.
+            prints = try [174, 204].flatMap {
+                try photoPrints(tones, width: width, height: height, cutoff: $0, printed: true)
+            }
+        } else {
+            prints = try photoPrints(tones, width: width, height: height, cutoff: 211, printed: false)
+        }
         guard !boxes.isEmpty || core.count >= 3 || !prints.isEmpty else { return .document }
         var mask = [UInt8](repeating: 0, count: n)
         for rect in prints {
@@ -145,13 +159,47 @@ struct PhotoCoverage: Sendable {
         return PhotoCoverage(kind: .mixed, width: width, height: height, mask: mask)
     }
 
+    /// A stroke has similar, lighter neighbours on opposite sides. Count it
+    /// only once and require support in many different parts of the page.
+    /// The reverse-polarity count rejects photographic texture and noise.
+    private static func hasPrintedStructure(_ luma: [UInt8], width: Int, height: Int) -> Bool {
+        let columns = (width + 15) / 16
+        var cells = [Int](repeating: 0, count: columns * ((height + 15) / 16))
+        var dark = 0, bright = 0, paper = 0
+        let strides = [1, 2, width, 2 * width]
+        for y in 2..<(height - 2) {
+            for x in 2..<(width - 2) {
+                let i = y * width + x, centre = Int(luma[i])
+                var low = false, high = false
+                for stride in strides {
+                    let a = Int(luma[i - stride]), b = Int(luma[i + stride])
+                    guard abs(a - b) <= 17 else { continue }
+                    if min(a, b) >= 125 && min(a, b) >= centre + 22 { low = true }
+                    if min(a, b) >= 100 && max(a, b) <= centre - 22 { high = true }
+                }
+                if low {
+                    dark += 1
+                    cells[y / 16 * columns + x / 16] += 1
+                }
+                if high { bright += 1 }
+                if centre >= 140 && abs(centre - Int(luma[i-2])) < 10 &&
+                    abs(centre - Int(luma[i-2*width])) < 10 { paper += 1 }
+            }
+        }
+        let n = luma.count
+        guard dark * 1000 >= n * 13, dark * 4 >= bright * 5,
+              cells.filter({ $0 >= 5 }).count * 4 >= cells.count else { return false }
+        return (dark * 100 >= n * 3 && paper * 10 >= n) || paper * 2 >= n
+    }
+
     /// Look for compact, filled islands with a wide local tonal range and
     /// multiple intermediate steps. A line of text is sparse, a solid seal
     /// has few midtones, and an ordinary paper shadow has few local edges.
-    private static func photoPrints(_ luma: [UInt8], width: Int, height: Int) throws -> [CGRect] {
+    private static func photoPrints(_ luma: [UInt8], width: Int, height: Int,
+                                    cutoff: UInt8, printed: Bool) throws -> [CGRect] {
         var visited = [Bool](repeating: false, count: luma.count)
         var queue = [Int](), result = [CGRect]()
-        for start in luma.indices where !visited[start] && luma[start] < 211 {
+        for start in luma.indices where !visited[start] && luma[start] < cutoff {
             if start % width == 0 { try Task.checkCancellation() }
             queue.removeAll(keepingCapacity: true)
             queue.append(start)
@@ -161,7 +209,7 @@ struct PhotoCoverage: Sendable {
                 let i = queue[index], x = i % width, y = i / width
                 x0 = min(x0,x); y0 = min(y0,y); x1 = max(x1,x); y1 = max(y1,y)
                 func add(_ j: Int) {
-                    if !visited[j] && luma[j] < 211 {
+                    if !visited[j] && luma[j] < cutoff {
                         visited[j] = true
                         queue.append(j)
                     }
@@ -175,6 +223,7 @@ struct PhotoCoverage: Sendable {
             let w = x1 - x0 + 1, h = y1 - y0 + 1, area = w * h
             guard min(w,h) >= 11, max(w,h) <= 3 * min(w,h),
                   area * 5 <= luma.count * 2, queue.count * 5 >= area * 3 else { continue }
+            if printed && (area * 5 > luma.count || w > 2 * h || h > 2 * w) { continue }
             var bins = [Int](repeating: 0, count: 16)
             var detail = 0
             for y in y0...y1 {
@@ -184,7 +233,7 @@ struct PhotoCoverage: Sendable {
                     if x > x0 && (4...55).contains(abs(Int(luma[i]) - Int(luma[i - 1]))) { detail += 1 }
                 }
             }
-            if detail * 7 >= area && bins.filter({ $0 * 80 >= area }).count >= 6 {
+            if detail * 7 >= area && bins.filter({ $0 * 80 >= area }).count >= (printed ? 5 : 6) {
                 result.append(CGRect(x: x0, y: y0, width: w, height: h))
             }
         }
