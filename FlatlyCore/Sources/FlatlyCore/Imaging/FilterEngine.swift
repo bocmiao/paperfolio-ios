@@ -32,6 +32,12 @@ public struct FilterEngine: Sendable {
     static let blackAndWhiteThreshold: Float = 0.5
 
     public func apply(_ filter: ScanFilter, to image: CGImage) throws -> CGImage {
+        try PageRenderer().render(image, recipe: PageRenderRecipe(filter: filter))
+    }
+
+    // Internal paper-only treatment. PageRenderer owns the single decision
+    // about which parts of the original can safely be normalized as paper.
+    func applyToPaper(_ filter: ScanFilter, to image: CGImage) throws -> CGImage {
         switch filter {
         case .original:
             return image

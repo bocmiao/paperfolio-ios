@@ -286,9 +286,17 @@ actor ScanProcessor {
     #if hasAttribute(concurrent)
     @concurrent
     #endif
-    nonisolated func filterThumbnail(_ geometry: CGImage, recipe: PageRenderRecipe) async throws -> CGImage {
+    nonisolated func prepareFilterPreview(_ geometry: CGImage, rotation: Rotation) async throws -> PageRenderer.FilterPreview {
         try Task.checkCancellation()
-        return try renderer.render(geometry, recipe: recipe)
+        return try PageRenderer.FilterPreview(source: geometry, rotation: rotation)
+    }
+
+    #if hasAttribute(concurrent)
+    @concurrent
+    #endif
+    nonisolated func filterThumbnail(_ preview: PageRenderer.FilterPreview, recipe: PageRenderRecipe) async throws -> CGImage {
+        try Task.checkCancellation()
+        return try preview.render(filter: recipe.filter, adjustments: recipe.adjustments)
     }
 
     /// Preview the draft at screen size. Fine-stroke filters need the same

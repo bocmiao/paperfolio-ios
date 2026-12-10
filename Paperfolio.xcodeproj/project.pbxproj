@@ -770,6 +770,10 @@
 			isa = PBXBuildFile;
 			fileRef = 8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */;
 		};
+		42F39AB120FCDACDAA07879B /* PortraitPipelineTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = F1A1AD29A2AEB9B7E7202F46 /* PortraitPipelineTests.swift */;
+		};
 		7F700400FC636BE136F218C0 /* SaveToPhotosTests.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */;
@@ -1976,6 +1980,12 @@
 			path = PDFBindingTests.swift;
 			sourceTree = "<group>";
 		};
+		F1A1AD29A2AEB9B7E7202F46 /* PortraitPipelineTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PortraitPipelineTests.swift;
+			sourceTree = "<group>";
+		};
 		B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -2428,6 +2438,7 @@
 				CC0BF115796F743A68CDEDE0 /* ICloudBackupControllerTests.swift */,
 				2A5109EC982A7BAC31EBE831 /* ICloudSnapshotStoreTests.swift */,
 				8C24DA71CBF2DDBA589CC5F2 /* PDFBindingTests.swift */,
+				F1A1AD29A2AEB9B7E7202F46 /* PortraitPipelineTests.swift */,
 				B13F80100B0F645EFB245AD9 /* SaveToPhotosTests.swift */,
 			);
 			path = AppTests;
@@ -2795,6 +2806,7 @@
 				EA066DF198A3435208957209 /* ICloudBackupControllerTests.swift */,
 				38D7814538194F04310A6B5D /* ICloudSnapshotStoreTests.swift */,
 				B66AE45933F7D7AFCD7F92B6 /* PDFBindingTests.swift */,
+				42F39AB120FCDACDAA07879B /* PortraitPipelineTests.swift */,
 				7F700400FC636BE136F218C0 /* SaveToPhotosTests.swift */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

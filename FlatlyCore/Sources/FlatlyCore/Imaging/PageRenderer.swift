@@ -15,6 +15,53 @@ public struct PageRenderer: Sendable {
             image = try ImageTransforms().rotate(image, by: recipe.rotation)
             image = try BookPageFlattener().flatten(image)
         }
+        let rotation = recipe.flattenBook ? Rotation.none : recipe.rotation
+        let source = image
+        if Self.needsPhotoAnalysis(recipe.filter, recipe.adjustments) {
+            let coverage = try PhotographicTreatment.analyse(source, rotation: rotation)
+            image = try treated(source, recipe: recipe, coverage: coverage)
+        } else {
+            image = try paper(source, recipe: recipe)
+        }
+        image = try ImageTransforms().rotate(image, by: rotation)
+        if let signature = recipe.signature {
+            image = try SignatureRenderer().composite(signature, onto: image)
+        }
+        return image
+    }
+
+    private static func needsPhotoAnalysis(_ filter: ScanFilter, _ settings: PageAdjustments) -> Bool {
+        // Never bring colour back into binary output. An untouched scan requires
+        // neither a second bitmap nor any content analysis.
+        filter != .blackAndWhite && (filter != .original || settings != .none)
+    }
+
+    private func treated(_ source: CGImage, recipe: PageRenderRecipe, coverage: PhotoCoverage) throws -> CGImage {
+        try PhotographicTreatment.render(source: source, filter: recipe.filter, adjustments: recipe.adjustments,
+                                        coverage: coverage) { try paper(source, recipe: recipe) }
+    }
+
+    /// The filter strip has one source and up to six treatments. The analysis is
+    /// shared only for that immutable crop and orientation, never across pages.
+    public struct FilterPreview: Sendable {
+        private let source: CGImage
+        private let rotation: Rotation
+        private let coverage: PhotoCoverage
+        public init(source: CGImage, rotation: Rotation) throws {
+            self.source = source
+            self.rotation = rotation
+            coverage = try PhotographicTreatment.analyse(source, rotation: rotation)
+        }
+        public func render(filter: ScanFilter, adjustments: PageAdjustments) throws -> CGImage {
+            let recipe = PageRenderRecipe(filter: filter, adjustments: adjustments)
+            let mask = PageRenderer.needsPhotoAnalysis(filter, adjustments) ? coverage : .document
+            let image = try PageRenderer().treated(source, recipe: recipe, coverage: mask)
+            return try ImageTransforms().rotate(image, by: rotation)
+        }
+    }
+
+    private func paper(_ source: CGImage, recipe: PageRenderRecipe) throws -> CGImage {
+        var image = source
         var settings = recipe.adjustments
         if recipe.filter == .enhanceAndSharpen || recipe.filter == .lightText {
             image = try FilterEngine().detail(image, pencil: recipe.filter == .lightText,
@@ -24,16 +71,10 @@ public struct PageRenderer: Sendable {
             image = try FilterEngine().removingCastShadows(image)
             settings.shadows = .off
         } else {
-            image = try FilterEngine().apply(recipe.filter, to: image)
+            image = try FilterEngine().applyToPaper(recipe.filter, to: image)
         }
         if settings != .none {
             image = try adjusted(image, settings: settings)
-        }
-        if !recipe.flattenBook {
-            image = try ImageTransforms().rotate(image, by: recipe.rotation)
-        }
-        if let signature = recipe.signature {
-            image = try SignatureRenderer().composite(signature, onto: image)
         }
         return image
     }

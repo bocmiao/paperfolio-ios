@@ -1,0 +1,77 @@
+name: Compare portrait filter quality
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      FLATLY_SKIP_PENCILKIT: "1"
+      BASE_COMMIT: e9aad6b571cb376134cafb063c8767ac1076ca9e
+    steps:
+      - name: Check out the selected revision and benchmark
+        uses: actions/checkout@v4
+        with:
+          path: current
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the fixed baseline
+        uses: actions/checkout@v4
+        with:
+          path: base
+          ref: ${{ env.BASE_COMMIT }}
+          persist-credentials: false
+      - name: Verify and download the pinned inputs once
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git -C base rev-parse HEAD)" = "$BASE_COMMIT"
+          test "$(git -C current rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 current/scripts/portrait-benchmark/samples.py fetch "$RUNNER_TEMP/portrait-inputs"
+      - name: Render identical inputs with both Apple engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -d /Applications/Xcode_26.6.app ]; then export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer; fi
+          xcodebuild -version
+          swift --version
+          tool=scripts/portrait-benchmark
+          mkdir -p "base/$tool"
+          cp "current/$tool/Package.swift" "base/$tool/"
+          cp -R "current/$tool/Sources" "base/$tool/"
+          for arm in base current; do
+            swift run -c release --package-path "$arm/$tool" PortraitBenchmark \
+              "$RUNNER_TEMP/portrait-inputs" "$RUNNER_TEMP/portrait-results/$arm"
+          done
+          python3 "current/$tool/samples.py" compare "$RUNNER_TEMP/portrait-results"
+      - name: Encrypt the two result directories for the project recipient
+        shell: bash
+        env:
+          RECIPIENT_CERT: ${{ vars.PAPERFOLIO_ARTIFACT_CERT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$RECIPIENT_CERT"
+          printf '%s\n' "$RECIPIENT_CERT" > "$RUNNER_TEMP/portrait-recipient.pem"
+          openssl x509 -noout -checkend 0 -in "$RUNNER_TEMP/portrait-recipient.pem"
+          cd "$RUNNER_TEMP/portrait-results"
+          printf 'base=%s\ncurrent=%s\n' "$BASE_COMMIT" "$GITHUB_SHA" > revisions.txt
+          cp "$GITHUB_WORKSPACE/current/scripts/portrait-benchmark/SOURCES.md" .
+          /usr/bin/zip -q -r "$RUNNER_TEMP/portraits.zip" base current revisions.txt SOURCES.md
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$RUNNER_TEMP/portraits.zip" \
+            -out "$RUNNER_TEMP/portraits.zip.cms" "$RUNNER_TEMP/portrait-recipient.pem"
+          test -s "$RUNNER_TEMP/portraits.zip.cms"
+      - name: Upload only the encrypted comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: portrait-comparison-${{ github.run_id }}
+          path: ${{ runner.temp }}/portraits.zip.cms
+          retention-days: 3
+          if-no-files-found: error

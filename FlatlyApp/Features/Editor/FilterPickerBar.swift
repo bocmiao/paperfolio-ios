@@ -225,9 +225,10 @@ struct FilterPickerBar: View {
         geometry.adjustments = .none
         // Without book correction, the renderer applies rotation after filtering.
         if !base.flattenBook { geometry.rotation = .none }
-        let shared: CGImage
+        let shared: PageRenderer.FilterPreview
         do {
-            shared = try await processor.preview(pageID: pageID, recipe: geometry, maxDimension: 480)
+            let source = try await processor.preview(pageID: pageID, recipe: geometry, maxDimension: 480)
+            shared = try await processor.prepareFilterPreview(source, rotation: base.flattenBook ? .none : base.rotation)
             try Task.checkCancellation()
         } catch {
             if !Task.isCancelled { unavailable = Set(ScanFilter.allCases) }
