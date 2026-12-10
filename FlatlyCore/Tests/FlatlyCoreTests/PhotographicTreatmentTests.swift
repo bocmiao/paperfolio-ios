@@ -51,6 +51,21 @@ struct PhotographicTreatmentTests {
         #expect(low.kind == .photograph)
     }
 
+    @Test func tinyLowKeyPrintKeepsItsHighlightsWhenFaceDetectionIsUnavailable() throws {
+        let result = try mask { x, y in
+            if (24..<59).contains(x) && (15..<40).contains(y) {
+                let l = x < 36 ? 5 : 15 + (x * 7 + y * 11) % 151
+                return (l + 4, l, l + 1)
+            }
+            if x > 85 && y % 10 == 2 { return (32, 32, 32) }
+            return (250, 250, 250)
+        }
+        try #require(result.kind == .mixed)
+        #expect(result.mask[28 * 160 + 42] == 255)
+        #expect(result.mask[32 * 160 + 91] == 0)
+        #expect(result.mask[97 * 160 + 42] == 0)
+    }
+
     @Test func severalFacesFeatherIndependentlyAndPreserveUnrelatedContent() throws {
         let a = CGRect(x: 0.1, y: 0.15, width: 0.13, height: 0.19)
         let b = CGRect(x: 0.76, y: 0.56, width: 0.13, height: 0.19)

@@ -22,6 +22,7 @@ struct PhotoCoverage: Sendable {
         let n = width * height
         var chromatic = 0, pale = 0
         var levels = [Int](repeating: 0, count: 16)
+        var tones = [UInt8](repeating: 255, count: n)
         var tiles = [Bool](repeating: false, count: rows * cols)
         for ty in 0..<rows {
             try Task.checkCancellation()
@@ -37,6 +38,7 @@ struct PhotoCoverage: Sendable {
                         let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
                         let l = (54 * r + 183 * g + 19 * b + 128) >> 8
                         let range = max(r,g,b) - min(r,g,b)
+                        tones[y * width + x] = UInt8(l)
                         levels[l >> 4] += 1
                         if range < 18 && l > 214 { pale += 1 }
                         if range >= 15 && l > 18 && l < 245 {
@@ -78,7 +80,7 @@ struct PhotoCoverage: Sendable {
         // Require an island of continuous tone, not an isolated coloured logo.
         // A document can include a rotated portrait or a photo too small for Vision.
         var core = [Int]()
-        if rich >= 5 && spread >= 4 {
+        if rich >= 5 {
             for ty in 0..<rows {
                 for tx in 0..<cols where tiles[ty * cols + tx] {
                     var hits = 0
@@ -89,8 +91,19 @@ struct PhotoCoverage: Sendable {
                 }
             }
         }
-        guard !boxes.isEmpty || core.count >= 3 else { return .document }
+        // Small prints occupy too little of a form to affect the global histogram.
+        // Keep their whole photograph together, even when the face is tiny, in
+        // profile, or almost completely in shade.
+        let prints = try photoPrints(tones, width: width, height: height)
+        guard !boxes.isEmpty || core.count >= 3 || !prints.isEmpty else { return .document }
         var mask = [UInt8](repeating: 0, count: n)
+        for rect in prints {
+            for y in max(0,Int(rect.minY) - 3)..<min(height,Int(rect.maxY) + 3) {
+                for x in max(0,Int(rect.minX) - 3)..<min(width,Int(rect.maxX) + 3) {
+                    mask[y * width + x] = 255
+                }
+            }
+        }
         if core.count >= 3 {
             for index in core {
                 let left = (index % cols) * side, top = (index / cols) * side
@@ -108,8 +121,8 @@ struct PhotoCoverage: Sendable {
                     last = x
                 }
             }
-            mask = try feather(mask, width: width, height: height)
         }
+        if core.count >= 3 || !prints.isEmpty { mask = try feather(mask, width: width, height: height) }
         // Extend from the face to the hairline and neck, feathering only outside
         // the face itself. Use max, so overlapping faces never double the effect.
         for box in boxes {
@@ -130,6 +143,52 @@ struct PhotoCoverage: Sendable {
             }
         }
         return PhotoCoverage(kind: .mixed, width: width, height: height, mask: mask)
+    }
+
+    /// Look for compact, filled islands with a wide local tonal range and
+    /// multiple intermediate steps. A line of text is sparse, a solid seal
+    /// has few midtones, and an ordinary paper shadow has few local edges.
+    private static func photoPrints(_ luma: [UInt8], width: Int, height: Int) throws -> [CGRect] {
+        var visited = [Bool](repeating: false, count: luma.count)
+        var queue = [Int](), result = [CGRect]()
+        for start in luma.indices where !visited[start] && luma[start] < 211 {
+            if start % width == 0 { try Task.checkCancellation() }
+            queue.removeAll(keepingCapacity: true)
+            queue.append(start)
+            visited[start] = true
+            var index = 0, x0 = width, y0 = height, x1 = 0, y1 = 0
+            while index < queue.count {
+                let i = queue[index], x = i % width, y = i / width
+                x0 = min(x0,x); y0 = min(y0,y); x1 = max(x1,x); y1 = max(y1,y)
+                func add(_ j: Int) {
+                    if !visited[j] && luma[j] < 211 {
+                        visited[j] = true
+                        queue.append(j)
+                    }
+                }
+                if x > 0 { add(i - 1) }
+                if x + 1 < width { add(i + 1) }
+                if y > 0 { add(i - width) }
+                if y + 1 < height { add(i + width) }
+                index += 1
+            }
+            let w = x1 - x0 + 1, h = y1 - y0 + 1, area = w * h
+            guard min(w,h) >= 11, max(w,h) <= 3 * min(w,h),
+                  area * 5 <= luma.count * 2, queue.count * 5 >= area * 3 else { continue }
+            var bins = [Int](repeating: 0, count: 16)
+            var detail = 0
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    let i = y * width + x
+                    bins[Int(luma[i]) >> 4] += 1
+                    if x > x0 && (4...55).contains(abs(Int(luma[i]) - Int(luma[i - 1]))) { detail += 1 }
+                }
+            }
+            if detail * 7 >= area && bins.filter({ $0 * 80 >= area }).count >= 6 {
+                result.append(CGRect(x: x0, y: y0, width: w, height: h))
+            }
+        }
+        return result
     }
 
     private static func feather(_ input: [UInt8], width: Int, height: Int) throws -> [UInt8] {
