@@ -13,14 +13,14 @@ struct ShutterButton: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .stroke(Color.accentColor.opacity(0.8), lineWidth: 2)
+                    .stroke(Color.white.opacity(0.95), lineWidth: 2)
                 Circle()
                     .trim(from: 0, to: progress)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .stroke(Color.mint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.12), value: progress)
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(Color.white)
                     .padding(6)
             }
             .frame(width: min(scaledDiameter, 88), height: min(scaledDiameter, 88))

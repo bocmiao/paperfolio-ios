@@ -1,49 +1,84 @@
 import SwiftUI
 import FlatlyCore
 
-/// Export options for a document: a header (first page, title, page count), format, page size
-/// and compression, with a measured preview before Share or Save to Files.
-/// Files are produced in the background by `ExportService` (via `ScanProcessor`) into a temporary
-/// folder. Compression settings can be changed here and in the library's PDF shortcut.
-/// An optional password (this sheet only, never stored) encrypts the PDF.
+/// The settings screen owns persistent defaults. Selections here belong to this sheet only.
 struct ExportSheet: View {
     let document: ScanDocument
+    let quickDocumentIDs: [UUID]?
 
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage("exportFormat") private var format: ExportFormat = .pdf
-    @AppStorage("exportPageSize") private var pageSize: PageSizeOption = .regionDefault
-    @AppStorage("exportCompression") private var compression: CompressionLevel = .low
-    @AppStorage("exportPNGResolution") private var pngResolution: PNGExportResolution = .original
-    /// Plain view state, deliberately not `@AppStorage`/`@SceneStorage`: the password applies to
-    /// this sheet's exports only and is gone when the sheet closes.
+    @State private var format: ExportFormat
+    @State private var pageSize: PageSizeOption
+    @State private var compression: CompressionLevel
+    @State private var pngResolution: PNGExportResolution
     @State private var pdfPassword: String?
     @State private var searchablePDF = false
     @State private var pageRange = ""
-    @State private var result: MeasuredExport?
-    @State private var exportTask: Task<Void, Never>?
-    @State private var exportLabel: LocalizedStringKey = "Exporting…"
-    @State private var errorMessage: String?
+    @State private var limitMB = 0
+    @State private var customMB = ""
+    @State private var staging = ExportStaging()
+    @FocusState private var editing: Bool
+
+    init(document: ScanDocument, initialFormat: ExportFormat? = nil, quickDocumentIDs: [UUID]? = nil) {
+        self.document = document
+        self.quickDocumentIDs = quickDocumentIDs
+        let defaults = UserDefaults.standard
+        let preferred = defaults.string(forKey: "exportFormat").flatMap(ExportFormat.init(rawValue:))
+        _format = State(initialValue: quickDocumentIDs == nil ? (initialFormat ?? preferred ?? .pdf) : .pdf)
+        _pageSize = State(initialValue: defaults.string(forKey: "exportPageSize")
+            .flatMap(PageSizeOption.init(rawValue:)) ?? .regionDefault)
+        _compression = State(initialValue: defaults.string(forKey: "exportCompression")
+            .flatMap(CompressionLevel.init(rawValue:)) ?? .medium)
+        _pngResolution = State(initialValue: defaults.string(forKey: "exportPNGResolution")
+            .flatMap(PNGExportResolution.init(rawValue:)) ?? .original)
+    }
+
+    private var limit: Int64? {
+        if limitMB == -1 { return ExportSizeEstimate.limitBytes(customMB) }
+        return limitMB == 0 ? nil : Int64(limitMB) * 1_000_000
+    }
+
+    private var invalidLimit: Bool { limitMB == -1 && limit == nil }
+
+    private var currentPlan: ExportPlan? {
+        guard !invalidLimit,
+              let sources = ExportPlan.sources(ids: quickDocumentIDs ?? [document.id],
+                                               range: pageRange, services: services) else { return nil }
+        return ExportPlan(sources: sources, range: pageRange, format: format, pageSize: pageSize,
+                          tier: format == .png ? ExportTier(pngResolution) : ExportTier(compression),
+                          limit: limit, searchable: format == .pdf && searchablePDF,
+                          password: format == .pdf ? pdfPassword : nil)
+    }
 
     var body: some View {
+        @Bindable var staging = staging
         let pageCount = document.pages.count
+        let plan = currentPlan
         NavigationStack {
             Form {
                 Section {
-                    ExportDocumentHeader(document: document)
-                        .listRowBackground(Color.accentColor.opacity(0.09))
-                }
-
-                Section {
-                    ForEach(ExportFormat.allCases) { option in
-                        formatRow(option)
+                    if let ids = quickDocumentIDs, ids.count > 1 {
+                        Label("批量分享 · \(ids.count) 份 PDF", systemImage: "doc.on.doc.fill")
+                            .font(.headline).foregroundStyle(Color.accentColor)
+                    } else {
+                        ExportDocumentHeader(document: document)
+                            .listRowBackground(Color.accentColor.opacity(0.075))
                     }
-                } header: {
-                    Text("File Format").font(.headline).foregroundStyle(.primary).textCase(nil)
                 }
 
-                compressionOptions
+                if quickDocumentIDs == nil {
+                    Section {
+                        HStack(spacing: 8) {
+                            ForEach(ExportFormat.allCases) { option in formatRow(option) }
+                        }
+                        Text(format.selectionHint).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+
+                compressionOptions(plan)
+                sizeLimitOptions
 
                 if format != .pdf, pageCount > 0 {
                     Section {
@@ -62,14 +97,15 @@ struct ExportSheet: View {
                         }
                         .accessibilityIdentifier("export.collage")
                     } footer: {
-                        Text("逐页导出或拼成一张后，均可在成品页保存到相册。")
+                        Text("逐页导出或拼成一张后，均可在成品页保存到相册。拼图使用独立的输出设置。")
                     }
-                    .disabled(!validRange(count: pageCount) || exportTask != nil)
+                    .disabled(!validRange(count: pageCount) || staging.exporting)
                 }
 
-                if pageCount > 1 {
+                if pageCount > 1, quickDocumentIDs == nil {
                     Section("导出页码") {
                         TextField("全部页面", text: $pageRange)
+                            .focused($editing)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .accessibilityLabel("导出页码")
@@ -79,7 +115,7 @@ struct ExportSheet: View {
                     }
                 }
 
-                if format == .pdf {
+                if format == .pdf, quickDocumentIDs == nil {
                     Section {
                         Toggle(isOn: $searchablePDF) {
                             Label("可搜索 PDF", systemImage: "text.magnifyingglass")
@@ -90,31 +126,16 @@ struct ExportSheet: View {
                         Text("PDF Options").font(.headline).foregroundStyle(.primary).textCase(nil)
                     } footer: {
                         if searchablePDF {
-                            Text("优先使用已提取的文字，缺少文字层的页面将在导出时提取。")
+                            Text("点导出时才提取缺少的文字，届时将核对成品大小。")
                         }
                         if pdfPassword != nil { Text("The exported PDF will ask for this password.") }
                     }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .scrollContentBackground(.hidden)
             .background(Color.scanCanvas)
-            .safeAreaInset(edge: .bottom) {
-                Button(action: generate) {
-                    Label("Export \(format.displayName)", systemImage: "square.and.arrow.up")
-                        .font(.headline)
-                        .onAccentForeground()
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 14))
-                .controlSize(.large)
-                .disabled(!validRange(count: pageCount) || exportTask != nil)
-                .accessibilityIdentifier("export.actionButton")
-                .accessibilityHint(format == .pdf ? Text("生成后可查看文件大小、预览、分享或存储到文件。") : Text("预览后可保存到相册、分享或存储到文件。"))
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .background(Color.scanCanvas)
-            }
+            .safeAreaInset(edge: .bottom) { exportBar(plan) }
             .navigationTitle(Text("Export Document"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -132,21 +153,36 @@ struct ExportSheet: View {
                         .accessibilityIdentifier("export.advancedOptions")
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { editing = false }
+                }
             }
             .onChange(of: format) { _, _ in searchablePDF = false }
-
-            .progressOverlay(exportTask != nil, label: exportLabel, onCancel: cancelExport)
-            .modifier(ExportResultPresenter(result: $result))
+            .onChange(of: plan, initial: true) { _, new in staging.update(new, services: services) }
+            .progressOverlay(staging.exporting, label: staging.recognizing ? "Recognizing text…" : "Exporting…",
+                             onCancel: { staging.cancel() })
+            .modifier(ExportResultPresenter(result: $staging.result, outputNote: resultSummary))
+            .alert("仍超出目标大小", isPresented: $staging.confirmOverLimit) {
+                Button("返回调整", role: .cancel) {}
+                Button("仍然预览") {
+                    if let currentPlan { staging.present(currentPlan, services: services, overrideLimit: true) }
+                }
+            } message: {
+                if let files = staging.staged, let limit {
+                    Text("已尝试可用档位，最小成品为 \(files.totalBytes.formatted()) 字节，超过 \(limit.formatted()) 字节。可减少页数、提高限额或改用其他格式。")
+                }
+            }
             .alert(
                 Text("Export Failed"),
-                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+                isPresented: Binding(get: { staging.errorMessage != nil }, set: { if !$0 { staging.errorMessage = nil } })
             ) {
-                Button("OK", role: .cancel) { errorMessage = nil }
+                Button("OK", role: .cancel) { staging.errorMessage = nil }
             } message: {
-                Text(errorMessage ?? "")
+                Text(staging.errorMessage ?? "")
             }
         }
-        .onDisappear { cancelExport() }
+        .onDisappear { staging.cancel() }
     }
 
     private func validRange(count: Int) -> Bool {
@@ -161,43 +197,176 @@ struct ExportSheet: View {
         return "按输入顺序导出 \(selected.count) 页。"
     }
 
-    private var compressionOptions: some View {
+    private func compressionOptions(_ plan: ExportPlan?) -> some View {
         Section {
-            if format == .png {
-                Picker("PNG 尺寸", selection: $pngResolution) {
-                    Text("原尺寸").tag(PNGExportResolution.original)
-                    Text("均衡").tag(PNGExportResolution.standard)
-                    Text("小文件").tag(PNGExportResolution.compact)
+            VStack(spacing: 9) {
+                if format == .png {
+                    Picker("PNG 尺寸", selection: $pngResolution) {
+                        Text("原尺寸").tag(PNGExportResolution.original)
+                        Text("均衡").tag(PNGExportResolution.standard)
+                        Text("小文件").tag(PNGExportResolution.compact)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("export.pngResolution")
+                } else {
+                    Picker("压缩质量", selection: $compression) {
+                        ForEach(CompressionLevel.allCases, id: \.self) { level in
+                            Text(level.displayName).tag(level)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("export.compressionPicker")
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("export.pngResolution")
-            } else {
-                Picker("压缩质量", selection: $compression) {
-                    ForEach(CompressionLevel.allCases, id: \.self) { level in
-                        Text(level.displayName).tag(level)
+                HStack(spacing: 2) {
+                    ForEach(ExportTier.allCases, id: \.self) { tier in
+                        let measured = staging.plan == plan ? staging.measurements[tier] : nil
+                        let bytes = measured ?? plan?.estimate(tier)
+                        let value = bytes.map { (measured == nil ? "约 " : "") + MeasuredExport.sizeLabel($0) } ?? "—"
+                        Text(value)
+                            .font(.caption.weight(.medium)).monospacedDigit()
+                            .foregroundStyle(tier == plan?.tier ? Color.accentColor : Color.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.72)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("\(name(tier))，\(value)")
+                            .accessibilityIdentifier("export.estimate.\(tier.rawValue)")
                     }
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("export.compressionPicker")
+            }
+            if let plan {
+                let tier = staging.plan == plan ? (staging.actualTier ?? plan.tier) : plan.tier
+                LabeledContent(format == .pdf ? "页面与图像" : "输出尺寸") {
+                    Text(dimensions(plan, tier: tier)).multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("export.outputDimensions")
+                }
+                .font(.subheadline)
             }
         } header: {
-            Text(format == .png ? "PNG 尺寸" : "压缩质量")
+            Text(format == .png ? "PNG 尺寸" : "分享清晰度")
                 .font(.headline).foregroundStyle(.primary).textCase(nil)
         } footer: {
             if format == .png {
-                if let limit = pngResolution.maxPixelDimension {
-                    Text("最长边限制为 \(limit.formatted(.number.grouping(.never))) 像素，再以 PNG 无损编码。")
-                } else {
-                    Text("保留处理后的全部像素，以 PNG 无损编码。")
-                }
+                Text("PNG 保持无损编码，缩小像素尺寸可减少体积。")
             } else {
-                switch compression {
-                case .low: Text("保留处理后的分辨率，适合放大阅读和打印。")
-                case .medium: Text("适度压缩图像，兼顾文稿清晰度和文件大小。")
-                case .high: Text("最长边限制为 1600 像素，适合通过聊天或邮件发送。")
-                }
+                Text("仅调整导出副本，保留扫描原件。")
             }
         }
+    }
+
+    private var sizeLimitOptions: some View {
+        Section {
+            Picker("总大小上限", selection: $limitMB) {
+                Text("不限").tag(0)
+                ForEach([1, 2, 5, 10], id: \.self) { number in
+                    Text("\(number) MB").tag(number)
+                }
+                Text("自定义").tag(-1)
+            }
+            .accessibilityIdentifier("export.limit")
+            if limitMB == -1 {
+                HStack {
+                    TextField("例如 1.5", text: $customMB).keyboardType(.decimalPad)
+                        .focused($editing)
+                        .accessibilityLabel("自定义上限")
+                        .accessibilityIdentifier("export.limit.custom")
+                    Text("MB").foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            if invalidLimit {
+                Text("请输入有效的正数，最多 6 位小数。").foregroundStyle(.red)
+            } else if limit != nil {
+                Text("按所有文件合计，超出时自动尝试更小档位。仍超出会提醒你。1 MB = 1,000,000 字节。")
+            }
+        }
+    }
+
+    private func name(_ tier: ExportTier) -> String {
+        if format == .png {
+            switch tier {
+            case .full: return "原尺寸"
+            case .balanced: return "均衡"
+            case .compact: return "小文件"
+            }
+        }
+        return tier.compression.displayName
+    }
+
+    private func dimensions(_ plan: ExportPlan, tier: ExportTier) -> String {
+        let prefix = plan.format == .pdf ? plan.pageSize.displayName + " · " : ""
+        var sizes: Set<String> = []
+        var longest = 0
+        for page in plan.pages {
+            let size = ExportSizeEstimate.dimensions(width: page.width, height: page.height,
+                                                      format: plan.format, compression: tier.compression,
+                                                      pngResolution: tier.png)
+            guard size.width > 0, size.height > 0 else { return prefix + "按页面尺寸" }
+            longest = max(longest, max(size.width, size.height))
+            sizes.insert("\(size.width) × \(size.height)")
+        }
+        if sizes.count == 1, let size = sizes.first { return prefix + size + " px" }
+        return prefix + "最长边至多 \(longest) px"
+    }
+
+    private var resultSummary: String? {
+        guard let plan = staging.plan, let tier = staging.actualTier, let result = staging.result else { return nil }
+        let quality = (plan.tier == tier ? "" : "自动调整为") + name(tier)
+        if let limit = plan.limit, result.totalBytes > limit { return quality + " · 已超出上限" }
+        return quality
+    }
+
+    private func exportBar(_ plan: ExportPlan?) -> some View {
+        VStack(spacing: 8) {
+            if let plan {
+                let isCurrent = staging.plan == plan
+                let chosen = isCurrent ? staging.actualTier ?? plan.tier : plan.tier
+                let measured = isCurrent ? staging.staged?.totalBytes : nil
+                let estimated = plan.estimate(plan.tier)
+                let over = isCurrent && staging.exceedsLimit
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(plan.pages.count) 页 · \(plan.fileCount) 个文件")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    if let bytes = measured ?? estimated {
+                        Text((measured == nil ? "预计 " : "实测 ") + MeasuredExport.sizeLabel(bytes))
+                            .font(.headline).monospacedDigit()
+                            .foregroundStyle(over ? Color.orange : Color.primary)
+                            .accessibilityIdentifier("export.liveSize")
+                    } else {
+                        Text("待测量").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if over {
+                    Text("已尝试可用档位，仍超出上限 · \(name(chosen))").foregroundStyle(.orange).font(.footnote)
+                        .accessibilityIdentifier("export.limit.exceeded")
+                } else if measured != nil, chosen != plan.tier {
+                    Text("已自动调整为「\(name(chosen))」，符合上限。").font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("export.limit.adapted")
+                } else if plan.searchable {
+                    Text("导出时添加文字层并核对大小").font(.footnote).foregroundStyle(.secondary)
+                } else if isCurrent && staging.previewFailed {
+                    Text("暂时无法测量，点导出重试。").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(invalidLimit ? "请先填写有效的大小上限" : "请核对文稿与页码").font(.footnote).foregroundStyle(.secondary)
+            }
+            Button {
+                editing = false
+                if let currentPlan { staging.submit(currentPlan, services: services) }
+            } label: {
+                Label("Export \(format.displayName)", systemImage: "square.and.arrow.up")
+                    .font(.headline)
+                    .onAccentForeground()
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.roundedRectangle(radius: 14))
+            .controlSize(.large)
+            .disabled(plan == nil || staging.exporting || plan?.pages.contains(where: \.rendering) == true)
+            .accessibilityIdentifier("export.actionButton")
+            .accessibilityHint(format == .pdf ? Text("生成后可查看文件大小、预览、分享或存储到文件。") : Text("预览后可保存到相册、分享或存储到文件。"))
+        }
+        .padding(.horizontal).padding(.vertical, 10)
+        .background(.regularMaterial)
     }
 
     private func formatRow(_ option: ExportFormat) -> some View {
@@ -205,23 +374,19 @@ struct ExportSheet: View {
         return Button {
             format = option
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: option.symbol)
-                    .font(.title3)
-                    .foregroundStyle(option.iconColor)
-                    .frame(width: 34, height: 40)
-                    .background(option.iconColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(option.selectionTitle).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text(option.selectionHint).font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 6)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
+            VStack(spacing: 5) {
+                Image(systemName: option.symbol).font(.title3)
+                Text(option.displayName).font(.subheadline.weight(.semibold))
             }
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background(selected ? Color.accentColor.opacity(0.11) : Color.secondary.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -259,54 +424,6 @@ struct ExportSheet: View {
         .navigationTitle(Text("Export Settings"))
         .navigationBarTitleDisplayMode(.inline)
     }
-
-
-    // MARK: Export
-
-    private func generate() {
-        guard exportTask == nil else { return }
-        let documentID = document.id
-        let format = format, pageSize = pageSize, compression = compression
-        let pngResolution = pngResolution
-        let password = format == .pdf ? pdfPassword : nil
-        let range = pageRange
-        let textMode: PDFTextLayerMode = searchablePDF && format == .pdf ? .searchable : .imageOnly
-        let services = services
-        exportLabel = "Exporting…"
-
-        exportTask = Task {
-            var urls: [URL] = []
-            do {
-                let prepared = try await ExportService.prepareRequest(
-                    documentID: documentID, format: format, pageSize: pageSize, compression: compression,
-                    pngResolution: pngResolution, password: password, textMode: textMode, pageRange: range,
-                    services: services, onRecognizing: { exportLabel = "Recognizing text…" }
-                )
-                guard !Task.isCancelled else { return }
-                guard let request = prepared else {
-                    exportTask = nil
-                    return
-                }
-                exportLabel = "Exporting…"
-                urls = try await ExportService.export(request, services: services)
-                let measured = try await MeasuredExport.measure(urls)
-                try Task.checkCancellation()
-                exportTask = nil
-                result = measured
-            } catch {
-                ScanProcessor.removeTemporaryExport(urls)
-                // A cancelled export was already cleared by `cancelExport`.
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
-                exportTask = nil
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func cancelExport() {
-        exportTask?.cancel()
-        exportTask = nil
-    }
 }
 
 private extension ExportFormat {
@@ -331,14 +448,6 @@ private extension ExportFormat {
         case .pdf: "doc.richtext"
         case .jpg: "photo"
         case .png: "photo.on.rectangle"
-        }
-    }
-
-    var iconColor: Color {
-        switch self {
-        case .pdf: .red
-        case .jpg: .orange
-        case .png: .blue
         }
     }
 }

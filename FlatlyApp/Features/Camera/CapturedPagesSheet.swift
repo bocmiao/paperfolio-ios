@@ -11,12 +11,12 @@ struct CapturedPagesSheet: View {
     @State private var selection: UUID
     @State private var confirmsRemoval = false
 
-    init(pages: CameraPageQueue, canFinish: Bool, onDelete: @escaping (UUID) -> Void, onFinish: @escaping () -> Void) {
+    init(pages: CameraPageQueue, initialShotID: UUID? = nil, canFinish: Bool, onDelete: @escaping (UUID) -> Void, onFinish: @escaping () -> Void) {
         self.pages = pages
         self.canFinish = canFinish
         self.onDelete = onDelete
         self.onFinish = onFinish
-        _selection = State(initialValue: pages.shots.last?.id ?? UUID())
+        _selection = State(initialValue: initialShotID ?? pages.shots.last?.id ?? UUID())
     }
 
     private var selectedIndex: Int? {
@@ -48,6 +48,11 @@ struct CapturedPagesSheet: View {
                         }
                     }
                     .padding(.horizontal)
+                    let shot = pages.shots[index]
+                    Text("\(ScanPreferences.name(for: shot.recipe)) · \((shot.recipe.captureQuality ?? .standard).title) · 原片 \(MeasuredExport.sizeLabel(Int64(shot.sourceByteCount)))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("camera.pages.settings")
                 }
                 TabView(selection: $selection) {
                     ForEach(Array(pages.shots.enumerated()), id: \.element.id) { index, shot in

@@ -1,11 +1,12 @@
 import SwiftUI
+import UIKit
 import FlatlyCore
 
 /// App settings, presented as a sheet from the library.
 struct SettingsView: View {
     @Environment(AppLockManager.self) private var lock
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @State private var scanSummary = ""
     /// Read by `ScanCaptureSheet` to choose between Offscan's camera and Apple's scanner.
     @AppStorage("cameraMode") private var cameraMode: CameraMode = .flatly
     /// Camera batches always open for adjustment. This preference applies to imports.
@@ -18,9 +19,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                scanningSection
                 privacySection
                 securitySection
-                scanningSection
                 advancedSection
                 aboutSection
             }
@@ -87,11 +88,23 @@ struct SettingsView: View {
 
     private var scanningSection: some View {
         Section {
-            ScanQualityMenu(selection: $scanQuality)
-        } header: {
-            Text("扫描清晰度")
-        } footer: {
-            Text("按最长边保留像素，小图保持原尺寸。拍摄、相册和文件导入共用这个选项。纸序相机保留原色，增强可在编辑时选择。")
+            NavigationLink {
+                ScanPreferencesView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "viewfinder").font(.title3).foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("扫描偏好").font(.headline)
+                        Text(scanSummary).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical, 4)
+            }
+            .accessibilityIdentifier("settings.scanPreferences")
+            .onAppear {
+                let recipe = ScanPreferences.defaultRecipe
+                scanSummary = [ScanPreferences.name(for: recipe), (recipe.captureQuality ?? .standard).title,
+                               ScanPreferences.outputLabel].joined(separator: " · ")
+            }
         }
     }
 
@@ -251,3 +264,242 @@ struct SettingsView_Previews: PreviewProvider {
     }
 }
 #endif
+
+/// Presets deliberately have no fields for document geometry, signatures or identity.
+struct ScanStylePreset: Codable, Hashable, Identifiable, Sendable {
+    let id: UUID
+    var name: String
+    var filter: ScanFilter
+    var adjustments: PageAdjustments
+
+    init(id: UUID = UUID(), name: String, filter: ScanFilter, adjustments: PageAdjustments) {
+        self.id = id
+        self.name = name
+        self.filter = filter
+        self.adjustments = adjustments
+    }
+}
+
+enum ScanPreferences {
+    static let styleKey = "scanDefaultStyle.v1"
+    static let presetsKey = "scanNamedStyles.v1"
+
+    static func recipe(in defaults: UserDefaults) -> PageRenderRecipe {
+        let quality = defaults.string(forKey: "scanQuality").flatMap(ScanQuality.init(rawValue:)) ?? .standard
+        let style = defaults.data(forKey: styleKey).flatMap { try? JSONDecoder().decode(ScanStylePreset.self, from: $0) }
+        return PageRenderRecipe(filter: style?.filter ?? .original, adjustments: style?.adjustments ?? .none,
+                                captureQuality: quality)
+    }
+
+    static var defaultRecipe: PageRenderRecipe { recipe(in: .standard) }
+    static var presets: [ScanStylePreset] { presets(in: .standard) }
+
+    static func presets(in defaults: UserDefaults) -> [ScanStylePreset] {
+        guard let data = defaults.data(forKey: presetsKey) else { return [] }
+        return (try? JSONDecoder().decode([ScanStylePreset].self, from: data)) ?? []
+    }
+
+    static func name(for recipe: PageRenderRecipe) -> String {
+        if recipe.adjustments == .none { return recipe.filter.displayName }
+        return presets.first { $0.filter == recipe.filter && $0.adjustments == recipe.adjustments }?.name
+            ?? String(localized: "自定义")
+    }
+
+    static func setDefault(_ recipe: PageRenderRecipe, style: Bool, quality: Bool, in defaults: UserDefaults = .standard) {
+        if style {
+            let copy = ScanStylePreset(name: "", filter: recipe.filter, adjustments: recipe.adjustments)
+            if let encoded = try? JSONEncoder().encode(copy) { defaults.set(encoded, forKey: styleKey) }
+        }
+        if quality, let value = recipe.captureQuality { defaults.set(value.rawValue, forKey: "scanQuality") }
+    }
+
+    @discardableResult
+    static func savePreset(name: String, recipe: PageRenderRecipe, in defaults: UserDefaults = .standard) -> Bool {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= 32 else { return false }
+        var items = presets(in: defaults)
+        if let i = items.firstIndex(where: { $0.name == clean }) {
+            items[i].filter = recipe.filter
+            items[i].adjustments = recipe.adjustments
+        } else {
+            items.append(ScanStylePreset(name: clean, filter: recipe.filter, adjustments: recipe.adjustments))
+        }
+        guard let encoded = try? JSONEncoder().encode(items) else { return false }
+        defaults.set(encoded, forKey: presetsKey)
+        return true
+    }
+
+    static func removePreset(_ id: UUID, in defaults: UserDefaults = .standard) {
+        let remaining = presets(in: defaults).filter { $0.id != id }
+        if let data = try? JSONEncoder().encode(remaining) { defaults.set(data, forKey: presetsKey) }
+    }
+
+    static var outputFormat: ExportFormat {
+        UserDefaults.standard.string(forKey: "exportFormat").flatMap(ExportFormat.init(rawValue:)) ?? .pdf
+    }
+    static var compression: CompressionLevel {
+        UserDefaults.standard.string(forKey: "exportCompression").flatMap(CompressionLevel.init(rawValue:)) ?? .medium
+    }
+    static var pngResolution: PNGExportResolution {
+        UserDefaults.standard.string(forKey: "exportPNGResolution").flatMap(PNGExportResolution.init(rawValue:)) ?? .original
+    }
+    static func pngTitle(_ resolution: PNGExportResolution) -> String {
+        switch resolution {
+        case .original: String(localized: "原尺寸")
+        case .standard: String(localized: "均衡")
+        case .compact: String(localized: "小尺寸")
+        }
+    }
+    static var outputLabel: String {
+        let format = outputFormat
+        return format.displayName + " · " + (format == .png ? pngTitle(pngResolution) : compression.displayName)
+    }
+    static func estimatedBytes(width: Int, height: Int) -> Int64 {
+        ExportSizeEstimate.bytes(width: width, height: height, format: outputFormat,
+                                 compression: compression, pngResolution: pngResolution)
+    }
+}
+
+struct ScanPreferencesView: View {
+    @AppStorage("scanQuality") private var quality: ScanQuality = .standard
+    @AppStorage("autoCapture") private var automatic = false
+    @AppStorage("exportFormat") private var format: ExportFormat = .pdf
+    @AppStorage("exportCompression") private var compression: CompressionLevel = .medium
+    @AppStorage("exportPNGResolution") private var png: PNGExportResolution = .original
+    @State private var recipe = ScanPreferences.defaultRecipe
+    @State private var named = ScanPreferences.presets
+    @State private var previews: [ScanFilter: CGImage] = [:]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Form {
+            Section {
+                LazyVGrid(columns: grid, spacing: 14) {
+                    ForEach(ScanFilter.allCases, id: \.self) { filter in
+                        filterButton(filter)
+                    }
+                }.padding(.vertical, 8)
+                ForEach(named) { item in
+                    Button {
+                        choose(item.filter, adjustments: item.adjustments)
+                    } label: {
+                        HStack {
+                            Label(item.name, systemImage: "slider.horizontal.3")
+                            Spacer()
+                            if item.filter == recipe.filter && item.adjustments == recipe.adjustments {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            ScanPreferences.removePreset(item.id)
+                            named = ScanPreferences.presets
+                        } label: { Label("删除", systemImage: "trash") }
+                    }
+                }
+            } header: { Text("默认扫描风格") } footer: {
+                Text("在校对页可以保存自己的风格。只保留滤镜与微调参数，不包含裁边和签名。")
+            }
+            Section {
+                Picker("默认扫描清晰度", selection: $quality) {
+                    ForEach(ScanQuality.allCases, id: \.self) { value in Text(value.title).tag(value) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("settings.quality")
+                Toggle("识别稳定后自动拍摄", isOn: $automatic).accessibilityIdentifier("settings.autoCapture")
+            } header: { Text("拍摄") } footer: {
+                Text("校正后长边最多 \(String(quality.maxPixelDimension)) 像素。小图保持原尺寸。拍摄时临时调整风格或清晰度不会改写这里的设置。")
+            }
+            Section {
+                Picker("文件格式", selection: $format) {
+                    ForEach(ExportFormat.allCases) { option in Text(option.displayName).tag(option) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("settings.format")
+                if format == .png {
+                    Picker("图片尺寸", selection: $png) {
+                        ForEach(PNGExportResolution.allCases, id: \.self) { option in
+                            Text(ScanPreferences.pngTitle(option)).tag(option)
+                        }
+                    }
+                } else {
+                    Picker("分享画质", selection: $compression) {
+                        ForEach(CompressionLevel.allCases, id: \.self) { level in Text(level.displayName).tag(level) }
+                    }.accessibilityIdentifier("settings.compression")
+                }
+            } header: { Text("默认分享") } footer: {
+                Text("分享时可单独改画质和限制文件大小，扫描原稿保持不变。文字提取默认关闭。")
+            }
+        }
+        .navigationTitle("扫描偏好")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard previews.isEmpty, let sample = Self.sample() else { return }
+            let values = await Task.detached(priority: .utility) { () -> [ScanFilter: CGImage] in
+                var rendered: [ScanFilter: CGImage] = [:]
+                for kind in ScanFilter.allCases {
+                    rendered[kind] = try? PageRenderer().render(sample, recipe: PageRenderRecipe(filter: kind))
+                }
+                return rendered
+            }.value
+            if !Task.isCancelled { previews = values }
+        }
+    }
+
+    private var grid: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 2 : 3)
+    }
+
+    private func choose(_ filter: ScanFilter, adjustments: PageAdjustments = .none) {
+        recipe = PageRenderRecipe(filter: filter, adjustments: adjustments, captureQuality: quality)
+        ScanPreferences.setDefault(recipe, style: true, quality: false)
+    }
+
+    private func filterButton(_ filter: ScanFilter) -> some View {
+        let selected = recipe.filter == filter && recipe.adjustments == .none
+        return Button { choose(filter) } label: {
+            VStack(spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    if let image = previews[filter] {
+                        Image(decorative: image, scale: 1).resizable()
+                            .frame(maxWidth: .infinity).frame(height: 68).clipped()
+                    } else {
+                        Color.secondary.opacity(0.09).frame(height: 68)
+                    }
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor).padding(5)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Color.accentColor : .secondary.opacity(0.2), lineWidth: selected ? 2 : 1))
+                Text(filter.displayName).font(.footnote.weight(.medium)).foregroundStyle(selected ? Color.accentColor : Color.primary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings.style." + filter.rawValue)
+    }
+
+    /// Synthetic paper. No document from the library is read to populate Settings.
+    private static func sample() -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 260, height: 184), format: format).image { context in
+            let cg = context.cgContext
+            UIColor(white: 0.96, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: 260, height: 184))
+            let title: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 22), .foregroundColor: UIColor.black]
+            let body: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.darkGray]
+            ("项目验收单" as NSString).draw(at: CGPoint(x: 16, y: 13), withAttributes: title)
+            ("清单编号  0618     材料明细" as NSString).draw(at: CGPoint(x: 16, y: 53), withAttributes: body)
+            ("装订材料           12         合格" as NSString).draw(at: CGPoint(x: 16, y: 93), withAttributes: body)
+            ("彩色样本           36         合格" as NSString).draw(at: CGPoint(x: 16, y: 128), withAttributes: body)
+            cg.setStrokeColor(UIColor.gray.cgColor)
+            for y in [81, 117, 153] { cg.stroke(CGRect(x: 15, y: CGFloat(y), width: 230, height: 0.5)) }
+            cg.setStrokeColor(UIColor.systemRed.cgColor)
+            cg.setLineWidth(3)
+            cg.strokeEllipse(in: CGRect(x: 181, y: 105, width: 56, height: 56))
+            let shades = [UIColor.black.withAlphaComponent(0.32).cgColor, UIColor.clear.cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: shades, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 146, y: 22), options: [])
+            }
+        }.cgImage
+    }
+}

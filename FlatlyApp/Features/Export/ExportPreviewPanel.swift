@@ -9,6 +9,7 @@ struct ExportPreviewPanel: View {
     let share: () -> Void
     let save: () -> Void
     let close: () -> Void
+    var outputNote: String? = nil
     @State private var selectedFile: URL?
     @State private var inspectedFile: MeasuredExport.File?
     @State private var savingPhotos = false
@@ -17,7 +18,9 @@ struct ExportPreviewPanel: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("成品大小").font(.subheadline).foregroundStyle(.secondary)
+                    Text(outputNote.map { "成品大小 · " + $0 } ?? "成品大小")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("export.resultQuality")
                     Text(MeasuredExport.sizeLabel(files.totalBytes))
                         .font(.title.bold()).monospacedDigit()
                         .accessibilityIdentifier("export.resultSize")
@@ -331,6 +334,7 @@ private struct ExportImagePage: View {
 /// Completed shares can still be reading the files when the activity sheet closes.
 struct ExportResultPresenter: ViewModifier {
     @Binding var result: MeasuredExport?
+    var outputNote: String? = nil
     @State private var owner: MeasuredExport?
     @State private var handoff: Destination?
     @State private var shareFiles: MeasuredExport?
@@ -344,7 +348,8 @@ struct ExportResultPresenter: ViewModifier {
         content
             .sheet(item: $result, onDismiss: finishPreview) { files in
                 ExportPreviewPanel(files: files, share: { leavePreview(for: .share) },
-                                   save: { leavePreview(for: .files) }, close: { result = nil })
+                                   save: { leavePreview(for: .files) }, close: { result = nil },
+                                   outputNote: outputNote)
                     .onAppear { owner = files }
             }
             .sheet(item: $shareFiles) { files in

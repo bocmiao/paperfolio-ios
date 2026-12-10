@@ -277,6 +277,10 @@ struct PageAdjustmentSheet: View {
     @State private var expand = false
     @State private var showExport = false
     @State private var confirmExport = false
+    @State private var saveStyle = false
+    @State private var styleName = ""
+    @State private var styleNotice: String?
+    @State private var namedStyles = ScanPreferences.presets
 
     @Environment(AppServices.self) private var services
     @Environment(ImageCache.self) private var cache
@@ -407,6 +411,18 @@ struct PageAdjustmentSheet: View {
             if draft != originalColour { await loadPreview(effectRequest, original: false) }
         }
         .sheet(isPresented: $showExport) { ExportSheet(document: document) }
+        .alert("保存扫描风格", isPresented: $saveStyle) {
+            TextField("风格名称", text: $styleName)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                if ScanPreferences.savePreset(name: styleName, recipe: draft) {
+                    namedStyles = ScanPreferences.presets
+                    styleNotice = "已保存到我的风格"
+                } else {
+                    styleNotice = "请输入 1 至 32 个字符"
+                }
+            }
+        } message: { Text("保留滤镜和微调参数。同名风格会被更新。") }
         .fullScreenCover(isPresented: $expand) {
             NavigationStack {
                 Group {
@@ -494,6 +510,51 @@ struct PageAdjustmentSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var styleActions: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Menu {
+                    Section("内置风格") {
+                        ForEach(ScanFilter.allCases, id: \.self) { filter in
+                            Button(filter.displayName) {
+                                draft.filter = filter
+                                draft.adjustments = .none
+                                compareOriginal = false
+                                styleNotice = nil
+                            }
+                        }
+                    }
+                    if !namedStyles.isEmpty {
+                        Section("我的风格") {
+                            ForEach(namedStyles) { item in
+                                Button(item.name) {
+                                    draft.filter = item.filter
+                                    draft.adjustments = item.adjustments
+                                    compareOriginal = false
+                                    styleNotice = nil
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(ScanPreferences.name(for: draft), systemImage: "camera.filters").lineLimit(1)
+                }
+                Spacer()
+                Menu {
+                    Button("保存为我的风格") { styleName = ""; saveStyle = true }
+                    Button("设为默认扫描风格") {
+                        ScanPreferences.setDefault(draft, style: true, quality: false)
+                        styleNotice = "新扫描将使用此风格"
+                    }
+                } label: {
+                    Label("保存风格", systemImage: "bookmark").lineLimit(1)
+                }.accessibilityIdentifier("adjustment.styleActions")
+            }
+            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            if let styleNotice { Text(styleNotice).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+
     private var adjustmentControls: some View {
         VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
@@ -546,6 +607,8 @@ struct PageAdjustmentSheet: View {
             Divider()
             level(draft.filter == .enhanceAndSharpen || draft.filter == .lightText ? "Extra sharpening" : "锐化",
                   icon: "triangle", id: "sharpness", selection: $draft.adjustments.sharpness)
+            Divider()
+            styleActions
         }
         .disabled(saving || !isCurrent)
     }

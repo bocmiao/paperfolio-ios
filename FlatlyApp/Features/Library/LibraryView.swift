@@ -8,6 +8,23 @@ private struct LibraryEditorRoute: Hashable {
     let pageID: UUID
 }
 
+private enum LibraryTool: String, Identifiable, Hashable {
+    case idCard, book, collage
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .idCard: "证件正反面"
+        case .book: "书籍展平"
+        case .collage: "拼图"
+        }
+    }
+}
+
+private struct LibraryToolRoute: Hashable {
+    let tool: LibraryTool
+    let documentID: UUID
+}
+
 struct LibraryView: View {
     let folder: Folder?
 
@@ -22,6 +39,11 @@ struct LibraryView: View {
     @AppStorage("librarySort") private var sort: SortOption = .dateModifiedDescending
 
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("libraryGridView") private var usesGrid = true
+    @State private var toolPicker: LibraryTool?
+    @State private var requestedTool: LibraryTool?
+    @State private var toolRoute: LibraryToolRoute?
+    @State private var toolCapture: LibraryCaptureFlow?
     @State private var libraryVisible = false
     @State private var editorRoute: LibraryEditorRoute?
     @State private var unfiledOnly = false
@@ -81,7 +103,7 @@ struct LibraryView: View {
             .navigationTitle(isSelecting ? selectionTitle : (folder.map { Text(verbatim: $0.name) } ?? Text("My Documents")))
             .navigationBarTitleDisplayMode(isSelecting ? .inline : .large)
             .searchable(text: $query, isPresented: $isSearchPresented,
-                        placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search documents"))
+                        placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Search documents"))
             .task(id: isSearchPresented) {
                 // Normalise the library's text in the background as soon as the field opens, so the
                 // first keystroke doesn't do it on the main thread.
@@ -97,6 +119,20 @@ struct LibraryView: View {
                 } else {
                     ContentUnavailableView("Document Removed", systemImage: "doc")
                 }
+            }
+            .navigationDestination(item: $toolRoute) { destination in
+                if let document = store.document(id: destination.documentID) {
+                    switch destination.tool {
+                    case .book: PageStudio(document: document)
+                    case .collage: CollageDesk(document: document, initialMode: .vertical)
+                    case .idCard: CollageDesk(document: document, initialMode: .idCard)
+                    }
+                } else {
+                    ContentUnavailableView("Document Removed", systemImage: "doc")
+                }
+            }
+            .sheet(item: $toolPicker, onDismiss: finishToolSelection) { tool in
+                toolSelection(tool)
             }
             .sheet(isPresented: $showArchive) { NavigationStack { LibraryArchiveView() } }
             .sheet(isPresented: $showPDFDesk) { NavigationStack { PDFDeskView() } }
@@ -207,6 +243,7 @@ struct LibraryView: View {
                     if isHome, !isFiltering, !unfiledOnly, let document = store.documents.first {
                         resumeSection(document)
                     }
+                    if isHome && !isFiltering && !unfiledOnly { quickTools }
                     if !documents.isEmpty || (isHome && unfiledOnly && !store.documents.isEmpty) {
                         documentsSection(documents)
                     } else if folder == nil && !isSearching && store.documents.isEmpty {
@@ -302,6 +339,77 @@ struct LibraryView: View {
         .accessibilityIdentifier("library.recentSection")
     }
 
+    private var quickTools: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 14) {
+            shortcut("证件", "person.text.rectangle", .teal, "card") { toolPicker = .idCard }
+            shortcut("书籍", "book", .indigo, "book") { toolPicker = .book }
+            shortcut("拼图", "rectangle.split.1x2", .orange, "collage") { toolPicker = .collage }
+            shortcut("PDF 工具", "doc.on.doc", .blue, "pdf") { showPDFDesk = true }
+        }
+    }
+
+    private func shortcut(_ title: String, _ symbol: String, _ color: Color, _ id: String,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: symbol).font(.title3.weight(.medium))
+                    .foregroundStyle(color).frame(width: 48, height: 48)
+                    .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 15))
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+            }.frame(maxWidth: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("library.shortcut." + id)
+    }
+
+    private func toolSelection(_ tool: LibraryTool) -> some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        requestedTool = tool
+                        toolCapture = .camera
+                        toolPicker = nil
+                    } label: { Label("扫描新文稿", systemImage: "camera.viewfinder") }
+                    Button {
+                        requestedTool = tool
+                        toolCapture = .photos
+                        toolPicker = nil
+                    } label: { Label("从相册导入", systemImage: "photo.on.rectangle") }
+                } footer: {
+                    if tool == .idCard { Text("依次拍摄证件正面与反面，校对后排到同一张纸上。") }
+                }
+                Section("选择已有文稿") {
+                    ForEach(store.documents.filter { !$0.pages.isEmpty }, id: \.id) { document in
+                        Button {
+                            pendingDocumentID = document.id
+                            requestedTool = tool
+                            toolPicker = nil
+                        } label: {
+                            HStack {
+                                if let page = document.orderedPages.first { PageImageView(page: page).frame(width: 35, height: 46) }
+                                Text(document.title).lineLimit(2).foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(document.pages.count) 页").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(tool.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { toolPicker = nil } } }
+        }
+    }
+
+    private func finishToolSelection() {
+        if let flow = toolCapture {
+            toolCapture = nil
+            captureFlow = flow
+        } else if pendingDocumentID != nil {
+            openPendingDocument()
+        }
+    }
+
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader(Text("Folders"))
@@ -335,6 +443,14 @@ struct LibraryView: View {
                     sectionHeader(listTitle).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
                         sortMenu
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Button { usesGrid.toggle() } label: {
+                                Image(systemName: usesGrid ? "list.bullet" : "square.grid.2x2")
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityLabel(usesGrid ? "切换为列表" : "切换为网格")
+                            .accessibilityIdentifier("library.toggleLayout")
+                        }
                         selectButton(enabled: !documents.isEmpty)
                     }
                 }
@@ -349,6 +465,15 @@ struct LibraryView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
+            } else if usesGrid && !isSelecting && !dynamicTypeSize.isAccessibilitySize {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 93, maximum: 172), spacing: 12, alignment: .top)], spacing: 18) {
+                    ForEach(documents, id: \.id) { document in
+                        DocumentCard(document: document,
+                                     date: sort == .dateCreatedDescending ? document.createdAt : document.modifiedAt,
+                                     folderName: folder == nil ? document.folder?.name : nil, grid: true)
+                            .contextMenu { documentMenu(for: document) }
+                    }
+                }
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(documents, id: \.id) { document in
@@ -677,10 +802,11 @@ struct LibraryView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down")
-                Text(sortDescription)
+                if dynamicTypeSize.isAccessibilitySize { Text(sortDescription) }
             }
             .font(.subheadline.weight(.medium))
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel(Text(sortDescription))
         }
         .accessibilityLabel(Text("Sort and Filter"))
         .accessibilityValue(Text(sortDescription))
@@ -702,7 +828,7 @@ struct LibraryView: View {
             Button { captureFlow = .camera } label: {
                 Label("Scan a Document", systemImage: "viewfinder")
                     .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 47)
+                    .frame(maxWidth: .infinity, minHeight: verticalSizeClass == .compact ? 44 : 54)
                     .onAccentForeground()
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 15))
                     .contentShape(Rectangle())
@@ -715,10 +841,10 @@ struct LibraryView: View {
                 Button { captureFlow = .files } label: { Label("Import from Files", systemImage: "doc.badge.plus") }
                     .accessibilityIdentifier("library.import.files")
             } label: {
-                Label("Import", systemImage: "square.and.arrow.down")
+                Label("Import", systemImage: "photo.badge.plus")
                     .font(.headline)
                     .padding(.horizontal, 13)
-                    .frame(minWidth: 88, maxWidth: stacked ? .infinity : nil, minHeight: 47)
+                    .frame(minWidth: 88, maxWidth: stacked ? .infinity : nil, minHeight: verticalSizeClass == .compact ? 44 : 54)
                     .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 15))
                     .contentShape(Rectangle())
             }
@@ -759,9 +885,14 @@ struct LibraryView: View {
     }
 
     private func openPendingDocument() {
+        defer { requestedTool = nil }
         guard let id = pendingDocumentID else { return }
         pendingDocumentID = nil
-        router.openDocument(id: id)
+        if let tool = requestedTool {
+            toolRoute = LibraryToolRoute(tool: tool, documentID: id)
+        } else {
+            router.openDocument(id: id)
+        }
     }
 
     // MARK: Quick actions
@@ -770,7 +901,7 @@ struct LibraryView: View {
     /// the app is unlocked: the action stays queued behind the lock screen and runs right after a
     /// successful unlock, so the camera never opens behind the lock.
     private var freeOfPresentations: Bool {
-        captureFlow == nil && sheet == nil && textPrompt == nil && !showArchive && !showPDFDesk
+        toolPicker == nil && toolRoute == nil && captureFlow == nil && sheet == nil && textPrompt == nil && !showArchive && !showPDFDesk
             && documentPendingDeletion == nil && folderPendingDeletion == nil && !isConfirmingMerge && !isConfirmingBulkDelete
             && sharePDFDocumentID == nil && shareDocumentIDs.isEmpty && pendingDocumentID == nil
     }

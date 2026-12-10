@@ -3,6 +3,26 @@ import UIKit
 import PhotosUI
 import FlatlyCore
 
+/// Isolate size calculations from the live overlay's frame-by-frame updates.
+private struct CameraSizeReadout: View {
+    let pages: CameraPageQueue
+    let outlines: [UUID: Quadrilateral]
+    let sourceByteCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("本张原片 \(MeasuredExport.sizeLabel(Int64(sourceByteCount)))")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("camera.sourceSize")
+            Text("整批 \(ScanPreferences.outputLabel) 约 \(MeasuredExport.sizeLabel(pages.estimatedBytes(outlines: outlines)))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("camera.estimatedSize")
+        }
+        .monospacedDigit()
+    }
+}
+
 /// Offscan's full-screen document camera: live preview with the detected sheet outlined, flash and
 /// auto-capture toggles, a shutter that fills a ring while a steady sheet counts down to an
 /// auto-capture, and a thumbnail of the latest page. Photos are handed to `pages` for staging.
@@ -18,8 +38,9 @@ import FlatlyCore
 /// dialogs and alerts and while the scene is inactive; the screen stays awake only for 2 minutes
 /// after opening the camera or the last capture, then normal auto-lock applies.
 struct DocumentCameraScreen: View {
-    let controller: CameraController
+    @Bindable var controller: CameraController
     let pages: CameraPageQueue
+    let outlines: [UUID: Quadrilateral]
     /// The host shows an alert over the camera (auto-capture pauses).
     let isAlertPresented: Bool
     let onCancel: () -> Void
@@ -36,13 +57,15 @@ struct DocumentCameraScreen: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
 
     @AppStorage("autoCapture") private var autoCapture = false
-    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @State private var isStylePresented = false
+    @State private var albumRecipe = ScanPreferences.defaultRecipe
     @AppStorage("cameraFlash") private var flashMode: CameraFlashMode = .auto
     @State private var flashOpacity = 0.0
     @State private var showsCapturedHint = false
     @State private var capturedHintTask: Task<Void, Never>?
     @State private var isCancelDialogPresented = false
     @State private var isPagesSheetPresented = false
+    @State private var selectedShotID: UUID?
     @State private var isAlbumPresented = false
     @State private var albumSelection: [PhotosPickerItem] = []
     @State private var pendingAlbumSelection: [PhotosPickerItem] = []
@@ -80,7 +103,7 @@ struct DocumentCameraScreen: View {
 
     private var isAutoCapturePaused: Bool {
         !isCameraAllowed || scenePhase != .active || isCancelDialogPresented || isAlertPresented
-            || isPagesSheetPresented || finishesAfterPagesSheet || isAlbumPresented || !pendingAlbumSelection.isEmpty || albumTask != nil
+            || isStylePresented || isPagesSheetPresented || finishesAfterPagesSheet || isAlbumPresented || !pendingAlbumSelection.isEmpty || albumTask != nil
     }
 
     /// The photo Undo would remove: the one just taken, while it is still in the session (it may
@@ -92,7 +115,7 @@ struct DocumentCameraScreen: View {
 
     var body: some View {
         ZStack {
-            Color.scanCanvas.ignoresSafeArea()
+            Color(red: 0.06, green: 0.07, blue: 0.095).ignoresSafeArea()
             switch controller.status {
             case .denied:
                 CameraPermissionView(onClose: onCancel)
@@ -102,6 +125,7 @@ struct DocumentCameraScreen: View {
                 camera
             }
         }
+        .preferredColorScheme(.dark)
         .task {
             controller.setAutoCaptureEnabled(autoCapture)
             controller.flashMode = flashMode
@@ -162,6 +186,7 @@ struct DocumentCameraScreen: View {
         .sheet(isPresented: $isPagesSheetPresented, onDismiss: finishAfterPagesSheetIfRequested) {
             CapturedPagesSheet(
                 pages: pages,
+                initialShotID: selectedShotID,
                 canFinish: canFinish,
                 onDelete: onDelete,
                 onFinish: requestFinishFromPagesSheet
@@ -171,6 +196,7 @@ struct DocumentCameraScreen: View {
         }
         .sheet(isPresented: $isAlbumPresented, onDismiss: importAlbumSelection) {
             PhotoSelectionView(
+                recipe: $albumRecipe,
                 selection: $albumSelection,
                 onCancel: { isAlbumPresented = false },
                 onAdd: {
@@ -190,8 +216,9 @@ struct DocumentCameraScreen: View {
                         VStack(spacing: 6) {
                             topBar
                             hintRow
-                            autoCaptureToggle
+                            captureOptions
                             qualityControl(stacked: true)
+                            captureSummary
                             bottomBar
                         }
                     }
@@ -204,22 +231,30 @@ struct DocumentCameraScreen: View {
                         topBar
                         viewfinder.frame(height: geo.size.height * 0.40)
                         hintRow
-                        autoCaptureToggle
+                        captureOptions
                         qualityControl(stacked: true)
+                        captureSummary
                         bottomBar
                     }
                     .padding(.horizontal, 16)
                 }
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 5) {
                     topBar
                     viewfinder
-                    hintRow
-                    autoCaptureToggle
-                    qualityControl(stacked: false)
-                    bottomBar
+                        .overlay(alignment: .top) { captureOptions.padding(.horizontal, 10).padding(.top, 5) }
+                        .overlay(alignment: .bottom) {
+                            hintRow
+                                .padding(.horizontal, 14)
+                                .background(.black.opacity(0.78), in: Capsule())
+                                .padding(.bottom, 6)
+                        }
+                    VStack(spacing: 5) {
+                        qualityControl(stacked: false)
+                        captureSummary
+                        bottomBar
+                    }.padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 18)
                 .padding(.bottom, 8)
             }
         }
@@ -249,20 +284,6 @@ struct DocumentCameraScreen: View {
                 .accessibilityLabel(Text("Camera viewfinder"))
                 .accessibilityValue(viewfinderValue)
                 .accessibilityIdentifier("camera.viewfinder")
-                .overlay(alignment: .topLeading) {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
-                            .frame(width: 11, height: 11)
-                            .accessibilityHidden(true)
-                        Text("原彩").font(.caption.bold())
-                    }
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(.white.opacity(0.94), in: Capsule())
-                        .padding(10)
-                        .allowsHitTesting(false)
-                }
                 .overlay {
                     Color.white.opacity(flashOpacity).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -344,27 +365,14 @@ struct DocumentCameraScreen: View {
                 } else {
                     if hintText != nil {
                         Circle()
-                            .fill(controller.liveDetection == nil || controller.interruption != nil ? Color.secondary : Color.green)
+                            .fill(controller.liveDetection == nil || controller.interruption != nil ? Color.secondary : Color.mint)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
                     }
                     (hintText ?? Text(verbatim: " "))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white)
                         .accessibilityIdentifier("camera.hint")
-                }
-                Spacer(minLength: 0)
-                if pages.count > 0 || controller.capturesInFlight > 0 {
-                    Button(action: onDone) {
-                        HStack(spacing: 3) {
-                            Text("完成拍摄")
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                        }
-                        .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
-                    }
-                    .disabled(!canFinish)
-                    .accessibilityHint("完成本批拍摄并检查扫描页")
-                    .accessibilityIdentifier("camera.done")
                 }
             }
         }
@@ -396,7 +404,22 @@ struct DocumentCameraScreen: View {
             .accessibilityIdentifier("camera.flash")
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 10)
         .padding(.vertical, 3)
+    }
+
+    private var captureOptions: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return layout {
+            autoCaptureToggle
+                .padding(.horizontal, 12)
+                .background(.black.opacity(0.73), in: Capsule())
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 4) }
+            ScanStyleButton(recipe: $controller.captureRecipe, forCamera: true) { isStylePresented = $0 }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .background(.black.opacity(0.73), in: Capsule())
+        }
     }
 
     private var autoCaptureToggle: some View {
@@ -405,14 +428,11 @@ struct DocumentCameraScreen: View {
             controller.setAutoCaptureEnabled(enabled)
             autoCapture = enabled
         } label: {
-            HStack {
-                Label("识别边界后自动拍摄", systemImage: "viewfinder")
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 6)
-                Toggle("", isOn: .constant(autoCapture)).labelsHidden()
-                    .allowsHitTesting(false).accessibilityHidden(true)
+            HStack(spacing: 5) {
+                Image(systemName: autoCapture ? "viewfinder.circle.fill" : "timer").foregroundStyle(.mint)
+                Text(autoCapture ? "自动拍摄" : "手动拍摄").font(.subheadline.weight(.semibold))
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -429,19 +449,19 @@ struct DocumentCameraScreen: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
-            Text("扫描清晰度").font(.subheadline.weight(.semibold))
+            Text(pages.count > 0 ? "下张清晰度" : "扫描清晰度").font(.subheadline.weight(.semibold))
             HStack(spacing: 2) {
                 ForEach(ScanQuality.allCases, id: \.self) { quality in
-                    let selected = quality == scanQuality
-                    Button { scanQuality = quality } label: {
+                    let selected = quality == controller.captureRecipe.captureQuality
+                    Button { controller.captureRecipe.captureQuality = quality } label: {
                         Text(quality.title)
                             .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                            .foregroundStyle(selected ? Color.black : Color.primary)
                             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 36)
                             .background {
                                 if selected {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color(uiColor: .systemBackground))
+                                        .fill(Color.mint)
                                 }
                             }
                             .frame(minHeight: 44)
@@ -450,7 +470,7 @@ struct DocumentCameraScreen: View {
                     .buttonStyle(.plain)
                     .accessibilityValue("最长边 \(String(quality.maxPixelDimension)) 像素")
                     .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityHint("应用于本批全部页面")
+                    .accessibilityHint("从下一张开始应用，已拍页面保持原清晰度")
                     .accessibilityIdentifier("camera.quality.\(quality.rawValue)")
                 }
             }
@@ -462,6 +482,7 @@ struct DocumentCameraScreen: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             Button {
+                albumRecipe = controller.captureRecipe
                 albumSelection.removeAll()
                 isAlbumPresented = true
             } label: {
@@ -481,25 +502,98 @@ struct DocumentCameraScreen: View {
                 action: requestManualPhoto
             )
             .accessibilityHint(hasHardwareShutter ? Text("也可以按音量键拍摄。") : Text(verbatim: ""))
-            thumbnail.frame(maxWidth: .infinity)
+            Button(action: onDone) {
+                HStack(spacing: 3) {
+                    Text("调整 \(pages.count + controller.capturesInFlight) 页").lineLimit(1).minimumScaleFactor(0.75)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(Color(red: 0.37, green: 0.33, blue: 0.9), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canFinish)
+            .opacity(canFinish ? 1 : 0.45)
+            .accessibilityHint("完成本批拍摄并检查扫描页")
+            .accessibilityIdentifier("camera.done")
+            .frame(maxWidth: .infinity)
         }
         .padding(.vertical, 7)
     }
 
-    private var thumbnail: some View {
-        Button { isPagesSheetPresented = true } label: {
-            VStack(spacing: 4) {
-                if let image = pages.latestThumbnail {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                        .frame(width: 28, height: 32)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.5)) }
-                } else {
-                    Image(systemName: "square.stack").font(.title3)
+    private var captureSummary: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            if let shot = pages.shots.last {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 5) {
+                            ForEach(Array(pages.shots.enumerated()), id: \.element.id) { index, item in
+                                recentPhoto(item, number: index + 1, latest: item.id == shot.id)
+                                    .id(item.id)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: shot.id, initial: true) { _, id in proxy.scrollTo(id, anchor: .trailing) }
                 }
-                Text("查看 \(pages.count) 页").font(.caption).monospacedDigit()
+                .frame(width: pages.count > 1 ? 93 : 44, height: 50)
+                .disabled(albumTask != nil)
+                CameraSizeReadout(pages: pages, outlines: outlines, sourceByteCount: shot.sourceByteCount)
+            } else {
+                Text("原图保留，拍后可调整边界")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .frame(minWidth: 60, minHeight: 58)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            thumbnail
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func recentPhoto(_ shot: CameraPageQueue.Shot, number: Int, latest: Bool) -> some View {
+        Button {
+            selectedShotID = shot.id
+            isPagesSheetPresented = true
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.13))
+                if let image = shot.thumbnail {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().padding(2)
+                } else if shot.isStaging {
+                    ProgressView()
+                } else {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            .frame(width: 44, height: 50)
+            .overlay(alignment: .bottomTrailing) {
+                Text(verbatim: String(number)).font(.caption2.bold().monospacedDigit())
+                    .padding(.horizontal, 4).background(.black.opacity(0.8), in: Capsule()).padding(2)
+            }
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(latest ? Color.mint : .clear, lineWidth: 1.5) }
+        }
+        .accessibilityLabel("查看第 \(number) 页原图")
+        .accessibilityIdentifier("camera.recent.\(number)")
+    }
+
+    private var thumbnail: some View {
+        Button {
+            selectedShotID = nil
+            isPagesSheetPresented = true
+        } label: {
+            HStack(spacing: 4) {
+                if pages.count > 0 {
+                    Text("查看 \(pages.count) 页").monospacedDigit()
+                } else {
+                    Text("已拍 0 页")
+                }
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .font(.caption.weight(.medium))
+            .frame(minWidth: 60, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(pages.count == 0 || albumTask != nil)
@@ -540,6 +634,7 @@ struct DocumentCameraScreen: View {
         guard !items.isEmpty else { return }
         albumTotal = items.count
         albumProgress = 0
+        let recipe = albumRecipe
         albumTask = Task { @MainActor in
             var failures = 0
             for (index, item) in items.enumerated() {
@@ -548,7 +643,7 @@ struct DocumentCameraScreen: View {
                 do {
                     let data = try await ImportItem.photo(item, ordinal: index + 1).loadData()
                     guard !Task.isCancelled else { break }
-                    pages.add(data, processor: services.processor, isCameraPhoto: false)
+                    pages.add(data, processor: services.processor, isCameraPhoto: false, recipe: recipe)
                 } catch {
                     if !Task.isCancelled { failures += 1 }
                 }

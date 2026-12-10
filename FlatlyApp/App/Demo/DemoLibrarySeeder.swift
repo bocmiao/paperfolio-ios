@@ -23,7 +23,7 @@ enum DemoLibrarySeeder {
     private static let resetDefaultsKeys = [
         "librarySort", "didShowEditHint", "savedSignature", "exportFormat", "exportPageSize",
         "exportCompression", "defaultFilter", "cameraMode", "autoCapture", "cameraFlash",
-        "signatureInk",
+        "signatureInk", "scanQuality", "exportPNGResolution", "libraryGridView", ScanPreferences.styleKey, ScanPreferences.presetsKey,
     ]
 
     /// Seeds the demo library when enabled and the library (Recently Deleted included) is still empty.

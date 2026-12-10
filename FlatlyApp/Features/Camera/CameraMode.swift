@@ -1,6 +1,107 @@
 import SwiftUI
 import FlatlyCore
 
+/// A temporary choice for upcoming captures or an import. The picker never writes defaults.
+struct ScanStyleButton: View {
+    @Binding var recipe: PageRenderRecipe
+    var forCamera = false
+    var onPresentationChange: (Bool) -> Void = { _ in }
+    @State private var choosing = false
+
+    var body: some View {
+        Button {
+            onPresentationChange(true)
+            choosing = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "camera.filters")
+                Text(ScanPreferences.name(for: recipe)).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("扫描风格")
+        .accessibilityValue(ScanPreferences.name(for: recipe))
+        .accessibilityIdentifier(forCamera ? "camera.style" : "scan.style")
+        .sheet(isPresented: $choosing, onDismiss: { onPresentationChange(false) }) {
+            NavigationStack {
+                List {
+                    Section {
+                        ForEach(ScanFilter.allCases, id: \.self) { filter in
+                            option(filter.displayName, subtitle: filter.summary, filter: filter, adjustments: .none)
+                                .accessibilityIdentifier("scan.style." + filter.rawValue)
+                        }
+                    } header: {
+                        Text(forCamera ? "从下一张开始生效，已拍页面不变" : "用于本批图片，不改变默认设置")
+                    }
+                    let presets = ScanPreferences.presets
+                    if !presets.isEmpty {
+                        Section("我的风格") {
+                            ForEach(presets) { preset in
+                                option(preset.name, subtitle: preset.filter.displayName,
+                                       filter: preset.filter, adjustments: preset.adjustments)
+                            }
+                        }
+                    }
+                    Button("恢复默认风格") {
+                        let preferred = ScanPreferences.defaultRecipe
+                        apply(preferred.filter, preferred.adjustments)
+                    }
+                }
+                .navigationTitle("扫描风格")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { choosing = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func option(_ name: String, subtitle: String, filter: ScanFilter, adjustments: PageAdjustments) -> some View {
+        let selected = recipe.filter == filter && recipe.adjustments == adjustments
+        return Button { apply(filter, adjustments) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).foregroundStyle(.primary)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func apply(_ filter: ScanFilter, _ adjustments: PageAdjustments) {
+        recipe.filter = filter
+        recipe.adjustments = adjustments
+        choosing = false
+    }
+}
+
+struct ScanBatchControls: View {
+    @Binding var recipe: PageRenderRecipe
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 18))
+        layout {
+            ScanStyleButton(recipe: $recipe)
+            ScanQualityMenu(selection: Binding(
+                get: { recipe.captureQuality ?? .standard },
+                set: { recipe.captureQuality = $0 }
+            ), compact: true)
+        }
+    }
+}
+
 extension ScanQuality {
     var title: String {
         switch self {

@@ -694,27 +694,46 @@ final class PaperfolioWorkflowTests: XCTestCase {
             XCTAssertTrue((option.value as? String)?.contains(dimension) == true)
         }
         chooseQuality("compact", "1600")
+        let style = app.buttons["camera.style"]
+        XCTAssertTrue(style.waitForExistence(timeout: 5))
+        style.tap()
+        let enhanced = app.buttons["scan.style.color"]
+        XCTAssertTrue(enhanced.waitForExistence(timeout: 5))
+        enhanced.tap()
+        expectUIState(style, NSPredicate(format: "exists == true AND hittable == true"))
         let mode = app.descendants(matching: .any).matching(identifier: "camera.auto").firstMatch
         XCTAssertEqual(mode.value as? String, "已关闭")
         let shutter = app.buttons["camera.shutter"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: shutter)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         shutter.tap()
+        // The slow demo callback must not capture this later choice for the page in flight.
+        chooseQuality("detailed", "4032")
         let thumbnail = app.buttons["camera.thumbnail"]
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 12))
         let firstPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "1"), object: thumbnail)
         XCTAssertEqual(XCTWaiter.wait(for: [firstPage], timeout: 10), .completed)
+        XCTAssertTrue(app.staticTexts["camera.sourceSize"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["camera.estimatedSize"].label.contains("约"))
         let done = app.buttons["camera.done"]
         XCTAssertLessThan(app.buttons["camera.photos"].frame.midX, shutter.frame.midX)
         XCTAssertGreaterThan(thumbnail.frame.midX, shutter.frame.midX)
         XCTAssertGreaterThanOrEqual(mode.frame.height, 44)
         capture(app, name: "09-原生相机演示样张")
-        chooseQuality("detailed", "4032")
+        style.tap()
+        let original = app.buttons["scan.style.original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        original.tap()
+        expectUIState(shutter, NSPredicate(format: "exists == true AND enabled == true AND hittable == true"))
         shutter.tap()
         // Press Done while the second photo is still being delivered.
         done.tap()
         let handle = app.descendants(matching: .any).matching(identifier: "corner.topLeft").firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 20))
+        let reviewQuality = app.descendants(matching: .any).matching(identifier: "scan.review.quality").firstMatch
+        XCTAssertTrue(reviewQuality.waitForExistence(timeout: 6))
+        let firstQuality = reviewQuality.value as? String
+        XCTAssertNotNil(firstQuality)
         let initial = handle.value as? String
         XCTAssertNotNil(initial)
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -725,6 +744,7 @@ final class PaperfolioWorkflowTests: XCTestCase {
         app.buttons["scan.review.page.2"].tap()
         XCTAssertTrue(app.buttons["scan.review.page.2"].isSelected)
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
+        XCTAssertNotEqual(reviewQuality.value as? String, firstQuality)
         app.buttons["scan.review.previous"].tap()
         XCTAssertTrue(handle.waitForExistence(timeout: 15))
         XCTAssertEqual(handle.value as? String, adjusted)

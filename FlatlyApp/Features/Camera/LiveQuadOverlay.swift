@@ -18,9 +18,8 @@ struct LiveQuadOverlay: View {
                 let shape = LiveQuadShape(corners: corners)
                 let marks = LiveQuadShape(corners: corners, cornerLength: 19)
                 ZStack {
-                    shape.stroke(.white.opacity(0.62), lineWidth: 1)
-                    marks.stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                    marks.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    shape.stroke(Color.mint.opacity(0.95), lineWidth: 1.6)
+                    marks.stroke(Color.mint, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
                 }
                 .animation(.easeOut(duration: 0.12), value: quad)
                 .transition(.opacity)

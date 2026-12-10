@@ -23,7 +23,7 @@ struct DocumentDetailView: View {
     @State private var isEditingPages = false
     @State private var editorRoute: EditorRoute?
     @State private var showExport = false
-    @AppStorage("exportFormat") private var selectedExportFormat: ExportFormat = .pdf
+    @State private var selectedExportFormat: ExportFormat?
     @State private var showMoveToFolder = false
     /// Set to start the one-tap "Share PDF".
     @State private var sharePDFDocumentID: UUID?
@@ -85,7 +85,7 @@ struct DocumentDetailView: View {
                 }
             }
             .sheet(isPresented: $showExport) {
-                ExportSheet(document: document)
+                ExportSheet(document: document, initialFormat: selectedExportFormat)
             }
             .sheet(isPresented: $showMoveToFolder) {
                 MoveToFolderSheet(documents: [document])
@@ -263,6 +263,7 @@ struct DocumentDetailView: View {
                     .disabled(pages.isEmpty)
                     .accessibilityIdentifier("document.sharePDF")
                     Button {
+                        selectedExportFormat = nil
                         showExport = true
                     } label: {
                         Label("Export Options…", systemImage: "slider.horizontal.3")

@@ -28,7 +28,7 @@ struct PageStudio: View {
     @State private var failure: String?
     @State private var notice: String?
     @State private var copyID: UUID?
-    @AppStorage("exportPNGResolution") private var pngResolution: PNGExportResolution = .original
+    @State private var pngResolution = ScanPreferences.pngResolution
     @State private var redactionResult: MeasuredExport?
     @State private var expandedPreview = false
     @State private var task: Task<Void, Never>?

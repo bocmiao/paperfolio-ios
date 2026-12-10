@@ -56,7 +56,7 @@ struct StagedPageReview: View {
     let onCancel: @MainActor () -> Void
 
     @Environment(AppServices.self) private var services
-    let scanQuality: ScanQuality
+    let recipe: PageRenderRecipe
     let acceptsStagedDetection: Bool
 
     @State private var phase: StagedPageReviewPhase = .staging(index: 0)
@@ -75,7 +75,7 @@ struct StagedPageReview: View {
         pageCount: Int,
         targetDocument: ScanDocument?,
         cancelTitle: Text,
-        scanQuality: ScanQuality,
+        recipe: PageRenderRecipe,
         acceptsStagedDetection: Bool = false,
         newDocumentTitle: String? = nil,
         stage: @escaping @MainActor (Int) async throws -> ScanProcessor.StagedImport,
@@ -88,7 +88,7 @@ struct StagedPageReview: View {
         self.pageCount = pageCount
         self.targetDocument = targetDocument
         self.cancelTitle = cancelTitle
-        self.scanQuality = scanQuality
+        self.recipe = recipe
         self.acceptsStagedDetection = acceptsStagedDetection
         self.newDocumentTitle = newDocumentTitle
         self.stage = stage
@@ -173,10 +173,6 @@ struct StagedPageReview: View {
     }
 
     // MARK: Flow
-
-    private var recipe: PageRenderRecipe {
-        scanQuality.scanRecipe
-    }
 
     /// Reuses a prefetched result, then accepts a reliable outline or shows the corner editor.
     private func show(index: Int) {

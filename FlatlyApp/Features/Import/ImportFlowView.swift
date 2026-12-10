@@ -23,9 +23,8 @@ struct ImportFlowView: View {
     let onFinished: (ScanDocument?) -> Void
 
     @Environment(AppServices.self) private var services
-    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
+    @State private var batchRecipe = ScanPreferences.defaultRecipe
     @AppStorage("reviewEdgesAfterScan") private var reviewEveryPage = false
-    @State private var batchQuality: ScanQuality = .standard
 
     @State private var phase: ImportPhase = .picking
     @State private var items: [ImportItem] = []
@@ -76,7 +75,7 @@ struct ImportFlowView: View {
                 pageCount: items.count,
                 targetDocument: targetDocument,
                 cancelTitle: Text("Cancel Import?"),
-                scanQuality: batchQuality,
+                recipe: batchRecipe,
                 acceptsStagedDetection: !reviewEveryPage,
                 newDocumentTitle: selection?.suggestedTitle,
                 stage: { [items, processor = services.processor] index in
@@ -93,10 +92,10 @@ struct ImportFlowView: View {
                     return StagedPageReview.DetectedPage(id: staged.id, quad: staged.detection.quad)
                 },
                 needsReview: { [items] index in items[index].needsReview },
-                prepareUnreviewed: { [items, batchQuality, processor = services.processor] index in
+                prepareUnreviewed: { [items, batchRecipe, processor = services.processor] index in
                     guard case .pdfPage(let url, let page, _) = items[index] else { throw ImportItemError.unreadable }
                     // `.original`: the color, grayscale and B&W filters would wash out digital pages.
-                    return try await processor.preparePDFPage(at: url, index: page, recipe: batchQuality.scanRecipe)
+                    return try await processor.preparePDFPage(at: url, index: page, recipe: (batchRecipe.captureQuality ?? .standard).scanRecipe)
                 },
                 onComplete: { document, failed in complete(document: document, failedIndices: failed) },
                 onCancel: { finish(nil) }
@@ -113,6 +112,7 @@ struct ImportFlowView: View {
         switch source {
         case .photos:
             PhotoSelectionView(
+                recipe: $batchRecipe,
                 selection: $photoSelection,
                 onCancel: { finish(nil) },
                 onAdd: {
@@ -123,9 +123,9 @@ struct ImportFlowView: View {
             ContentUnavailableView {
                 Label("Import Files", systemImage: "doc.badge.plus")
             } description: {
-                Text("Choose images or PDFs to add as pages.")
+                Text("可添加图片或 PDF。扫描风格只用于图片，PDF 保留原色。")
             } actions: {
-                ScanQualityMenu(selection: $scanQuality)
+                ScanBatchControls(recipe: $batchRecipe)
                 Button {
                     isFileImporterPresented = true
                 } label: {
@@ -192,7 +192,6 @@ struct ImportFlowView: View {
     }
 
     private func start(_ picked: [ImportItem]) {
-        batchQuality = scanQuality
         // The sheet may have been dismissed while the files were being opened.
         guard !isFinished else { return }
         guard !picked.isEmpty else {

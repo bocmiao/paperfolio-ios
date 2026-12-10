@@ -39,8 +39,10 @@ final class CameraController {
     /// pause together until the live view is available again.
     private(set) var isAutoCapturePaused = false
 
-    /// Receives each photo's encoded data, in shutter order.
-    @ObservationIgnored var onPhoto: ((Data) -> Void)?
+    /// Session-local selection. A new camera gets the preference, returning from review keeps it.
+    var captureRecipe = ScanPreferences.defaultRecipe
+    /// Receives the encoded original and the options in effect at shutter time.
+    @ObservationIgnored var onPhoto: ((Data, PageRenderRecipe) -> Void)?
     /// Receives capture errors.
     @ObservationIgnored var onError: ((Error) -> Void)?
     @ObservationIgnored private var finishOnDelivery: (() -> Void)?
@@ -242,13 +244,13 @@ final class CameraController {
         if capturesInFlight == 0 { finish() } else { finishOnDelivery = finish }
     }
 
-    private func completePhoto(_ result: Result<Data, Error>) {
+    private func completePhoto(_ result: Result<Data, Error>, recipe: PageRenderRecipe) {
         let finish = finishOnDelivery
         finishOnDelivery = nil
         capturesInFlight -= 1
         switch result {
         case .success(let data):
-            onPhoto?(data)
+            onPhoto?(data, recipe)
             finish?()
         case .failure(let error):
             capturedQuad = nil
@@ -260,6 +262,7 @@ final class CameraController {
     /// Takes a photo now (shutter button, or auto-capture). Works while running and not interrupted.
     func takePhoto() {
         guard isCaptureAvailable, !isAutoCapturePaused else { return }
+        let recipe = captureRecipe
         captureCount += 1
         cooldownUntil = Date().addingTimeInterval(Self.cooldown)
         capturedQuad = liveDetection?.quad
@@ -267,7 +270,7 @@ final class CameraController {
         missingSince = nil
         #if DEBUG
         if let demo {
-            takeDemoPhoto(demo)
+            takeDemoPhoto(demo, recipe: recipe)
             return
         }
         #endif
@@ -280,9 +283,9 @@ final class CameraController {
         Task {
             do {
                 let data = try await pipeline.capturePhoto(flashMode: flash, rotationAngle: angle)
-                completePhoto(.success(data))
+                completePhoto(.success(data), recipe: recipe)
             } catch {
-                completePhoto(.failure(error))
+                completePhoto(.failure(error), recipe: recipe)
             }
         }
     }
@@ -312,14 +315,15 @@ final class CameraController {
     }
 
     /// The shutter on the demo still: delivers its JPEG a moment later, like a photo.
-    private func takeDemoPhoto(_ demo: DemoCameraFeed) {
+    private func takeDemoPhoto(_ demo: DemoCameraFeed, recipe: PageRenderRecipe) {
         demo.resetTracking()
         let data = demo.photoData
         capturesInFlight += 1
         Task {
             let slowShutter = ProcessInfo.processInfo.arguments.contains("-FLATLY_TEST_SLOW_SHUTTER")
             try? await Task.sleep(for: .milliseconds(slowShutter ? 2500 : 150))
-            if let data { completePhoto(.success(data)) } else { completePhoto(.failure(CameraError.noPhotoData)) }
+            if let data { completePhoto(.success(data), recipe: recipe) }
+            else { completePhoto(.failure(CameraError.noPhotoData), recipe: recipe) }
         }
     }
     #endif

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Observation
 import FlatlyCore
 
@@ -27,6 +28,12 @@ final class CameraPageQueue {
         let id: UUID
         /// Perspective-corrected when a sheet was found; nil while staging or if staging failed.
         var thumbnail: CGImage?
+        var recipe: PageRenderRecipe
+        /// Encoded camera/album bytes, independent of the corrected page's export size.
+        let sourceByteCount: Int
+        var sourceWidth = 0
+        var sourceHeight = 0
+        var detectedQuad: Quadrilateral?
         var isStaging = true
     }
 
@@ -37,9 +44,34 @@ final class CameraPageQueue {
     private(set) var lastAddedID: UUID?
 
     var count: Int { shots.count }
-    /// Thumbnail of the most recent staged page (the newest one may still be staging).
-    var latestThumbnail: CGImage? { shots.last(where: { $0.thumbnail != nil })?.thumbnail }
 
+    func recipe(for shotID: UUID) -> PageRenderRecipe {
+        shots.first { $0.id == shotID }?.recipe ?? ScanPreferences.defaultRecipe
+    }
+
+    func setRecipe(_ recipe: PageRenderRecipe, for shotID: UUID) {
+        guard let index = shots.firstIndex(where: { $0.id == shotID }) else { return }
+        shots[index].recipe = recipe
+    }
+
+    /// Refine the provisional 4:3 estimate first with EXIF dimensions and then
+    /// with detected edges or the user's latest crop. Use Share's export preferences.
+    func estimatedBytes(outlines: [UUID: Quadrilateral] = [:]) -> Int64 {
+        shots.reduce(into: Int64(0)) { total, shot in
+            let limit = CGFloat((shot.recipe.captureQuality ?? .standard).maxPixelDimension)
+            let w = shot.sourceWidth > 0 ? CGFloat(shot.sourceWidth) : limit * 0.75
+            let h = shot.sourceHeight > 0 ? CGFloat(shot.sourceHeight) : limit
+            let quad = outlines[shot.id] ?? shot.detectedQuad ?? .fullFrame
+            func length(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+                hypot((a.x - b.x) * w, (a.y - b.y) * h)
+            }
+            let width = max(1, (length(quad.topLeft, quad.topRight) + length(quad.bottomLeft, quad.bottomRight)) / 2)
+            let height = max(1, (length(quad.topLeft, quad.bottomLeft) + length(quad.topRight, quad.bottomRight)) / 2)
+            let scale = min(1, limit / max(width, height))
+            total += ScanPreferences.estimatedBytes(width: max(1, Int((width * scale).rounded())),
+                                                    height: max(1, Int((height * scale).rounded())))
+        }
+    }
     @ObservationIgnored private var tasks: [UUID: Task<Page?, Never>] = [:]
     /// The newest staging task: the next photo waits for it, even if its shot was removed.
     @ObservationIgnored private var lastTask: Task<Page?, Never>?
@@ -48,14 +80,18 @@ final class CameraPageQueue {
     nonisolated private static let thumbnailDimension = 240
 
     /// Queues a photo for staging after the previously taken ones.
-    func add(_ photoData: Data, processor: ScanProcessor, isCameraPhoto: Bool = true) {
+    func add(_ photoData: Data, processor: ScanProcessor, isCameraPhoto: Bool = true,
+             recipe: PageRenderRecipe = ScanQuality.standard.scanRecipe) {
         let shotID = UUID()
         let previous = lastTask
-        shots.append(Shot(id: shotID))
+        shots.append(Shot(id: shotID, recipe: recipe, sourceByteCount: photoData.count))
         lastAddedID = shotID
         // Release each compressed camera buffer as soon as its file is ready. A quick burst can
         // otherwise retain every full photo until the one-at-a-time staging queue catches up.
-        let incoming = Task.detached(priority: .userInitiated) {
+        let incoming = Task.detached(priority: .userInitiated) { [weak self] in
+            if let dimensions = Self.dimensions(of: photoData) {
+                await self?.setDimensions(dimensions, for: shotID)
+            }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("scan-" + shotID.uuidString)
             try photoData.write(to: url, options: .atomic)
             return url
@@ -83,7 +119,7 @@ final class CameraPageQueue {
             #endif
             let thumbnail = Self.thumbnail(of: staged.image, quad: detection, focalLength35mm: staged.focalLength35mm)
             // `staged.image` (at most `thumbnailDimension * 2` px) is released when this task returns.
-            await self?.didStage(shotID: shotID, thumbnail: thumbnail)
+            await self?.didStage(shotID: shotID, thumbnail: thumbnail, detectedQuad: detection.quad)
             return Page(id: staged.id, detection: detection, focalLength35mm: staged.focalLength35mm)
         }
         tasks[shotID] = task
@@ -92,11 +128,12 @@ final class CameraPageQueue {
 
     /// Register all system-scan pages immediately so review can start while the remaining images are staged.
     /// Each task requests only its own image after the previous task has released its full-resolution buffer.
-    func addSystemPages(_ images: CapturedImageQueue, processor: ScanProcessor) {
+    func addSystemPages(_ images: CapturedImageQueue, processor: ScanProcessor,
+                        recipe: PageRenderRecipe = ScanQuality.standard.scanRecipe) {
         for index in 0..<images.count {
             let shotID = UUID()
             let previous = lastTask
-            shots.append(Shot(id: shotID))
+            shots.append(Shot(id: shotID, recipe: recipe, sourceByteCount: 0))
             lastAddedID = shotID
             let task = Task { @MainActor [weak self] () -> Page? in
                 _ = await previous?.value
@@ -106,7 +143,8 @@ final class CameraPageQueue {
                     didStage(shotID: shotID, thumbnail: nil)
                     return nil
                 }
-                didStage(shotID: shotID, thumbnail: staged.image)
+                setDimensions((image.width, image.height), for: shotID)
+                didStage(shotID: shotID, thumbnail: staged.image, detectedQuad: .fullFrame)
                 return Page(id: staged.id, detection: staged.detection, focalLength35mm: staged.focalLength35mm)
             }
             tasks[shotID] = task
@@ -148,11 +186,29 @@ final class CameraPageQueue {
         }
     }
 
-    private func didStage(shotID: UUID, thumbnail: CGImage?) {
+    private func didStage(shotID: UUID, thumbnail: CGImage?, detectedQuad: Quadrilateral? = nil) {
         // The shot may have been removed meanwhile.
         guard let index = shots.firstIndex(where: { $0.id == shotID }) else { return }
         shots[index].isStaging = false
         shots[index].thumbnail = thumbnail
+        shots[index].detectedQuad = detectedQuad
+    }
+
+    private func setDimensions(_ dimensions: (Int, Int), for shotID: UUID) {
+        guard let index = shots.firstIndex(where: { $0.id == shotID }) else { return }
+        shots[index].sourceWidth = dimensions.0
+        shots[index].sourceHeight = dimensions.1
+    }
+
+    /// No full-size decode on the shutter path. Orient dimensions to match the editor.
+    nonisolated private static func dimensions(of data: Data) -> (Int, Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { return nil }
+        let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+        return (5...8).contains(orientation) ? (height, width) : (width, height)
     }
 
     /// Same proportions as the final page: the resized frame keeps its aspect, so the focal length

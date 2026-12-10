@@ -122,3 +122,37 @@ final class CornerAdjustPointTests: XCTestCase {
         }
     }
 }
+
+
+final class ScanPreferenceTests: XCTestCase {
+    func testDefaultsAreIndependentAndDoNotCarryPageGeometry() throws {
+        let suite = "scan.preferences." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ScanPreferences.recipe(in: defaults), PageRenderRecipe(captureQuality: .standard))
+        var settings = PageAdjustments()
+        settings.brightness = .light
+        settings.shadows = .strong
+        var page = PageRenderRecipe(cropRect: CGRect(x: 0.05, y: 0.1, width: 0.8, height: 0.7),
+                                    filter: .enhanceAndSharpen, rotation: .quarter, adjustments: settings,
+                                    captureQuality: .detailed, flattenBook: true)
+        ScanPreferences.setDefault(page, style: true, quality: false, in: defaults)
+        var expected = PageRenderRecipe(filter: .enhanceAndSharpen, adjustments: settings, captureQuality: .standard)
+        XCTAssertEqual(ScanPreferences.recipe(in: defaults), expected)
+        page.filter = .blackAndWhite
+        ScanPreferences.setDefault(page, style: false, quality: true, in: defaults)
+        expected.captureQuality = .detailed
+        XCTAssertEqual(ScanPreferences.recipe(in: defaults), expected)
+        XCTAssertFalse(ScanPreferences.savePreset(name: "  ", recipe: page, in: defaults))
+        XCTAssertTrue(ScanPreferences.savePreset(name: " 合同 ", recipe: page, in: defaults))
+        XCTAssertTrue(ScanPreferences.savePreset(name: "合同", recipe: expected, in: defaults))
+        let items = ScanPreferences.presets(in: defaults)
+        XCTAssertEqual(items.count, 1)
+        let first = try XCTUnwrap(items.first)
+        XCTAssertEqual(first.filter, .enhanceAndSharpen)
+        XCTAssertEqual(first.adjustments, settings)
+        ScanPreferences.removePreset(first.id, in: defaults)
+        XCTAssertTrue(ScanPreferences.presets(in: defaults).isEmpty)
+        XCTAssertEqual(ScanPreferences.recipe(in: defaults), expected)
+    }
+}

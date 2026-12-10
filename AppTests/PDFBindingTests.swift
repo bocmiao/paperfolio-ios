@@ -116,6 +116,53 @@ final class PDFBindingTests: XCTestCase {
         XCTAssertEqual(preview.height, 300)
     }
 
+    @MainActor func testCameraPreservesEachShotsOptionsAndEstimatesOnlyCurrentPages() async throws {
+        let services = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 240, height: 320)
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 24, y: 30, width: 80, height: 10))
+        }.cgImage)
+        let data = try ImageCodec().jpegData(image, quality: 0.9)
+        let pages = CameraPageQueue()
+        let first = PageRenderRecipe(filter: .grayscale, captureQuality: .compact)
+        let second = PageRenderRecipe(filter: .original, captureQuality: .detailed)
+        pages.add(data, processor: services.processor, isCameraPhoto: false, recipe: first)
+        pages.add(data, processor: services.processor, isCameraPhoto: false, recipe: second)
+        XCTAssertEqual(pages.shots.map(\.sourceByteCount), [data.count, data.count])
+        XCTAssertEqual(pages.shots.map(\.recipe), [first, second])
+        let ids = pages.shots.map(\.id)
+        for id in ids {
+            let staged = await pages.page(for: id)
+            XCTAssertNotNil(staged)
+        }
+        XCTAssertEqual(pages.shots.map(\.sourceWidth), [240, 240])
+        XCTAssertEqual(pages.shots.map(\.sourceHeight), [320, 320])
+        let draft = CaptureReviewDraft()
+        draft.outlines = [ids[0]: .fullFrame, ids[1]: .fullFrame]
+        let unit = ScanPreferences.estimatedBytes(width: 240, height: 320)
+        XCTAssertEqual(pages.estimatedBytes(outlines: draft.outlines), 2 * unit)
+        var cropped = draft.outlines
+        cropped[ids[1]] = Quadrilateral(topLeft: CGPoint(x: 0, y: 1), topRight: CGPoint(x: 0.5, y: 1),
+                                       bottomRight: CGPoint(x: 0.5, y: 0.5), bottomLeft: CGPoint(x: 0, y: 0.5))
+        XCTAssertEqual(pages.estimatedBytes(outlines: cropped), unit + ScanPreferences.estimatedBytes(width: 120, height: 160))
+        var corrected = second
+        corrected.filter = .color
+        pages.setRecipe(corrected, for: ids[1])
+        XCTAssertEqual(pages.recipe(for: ids[0]), first)
+        var published: ScanDocument?
+        let work = try XCTUnwrap(draft.save(pages, quality: .standard, services: services, target: nil) { published = $0 })
+        await work.value
+        let document = try XCTUnwrap(published)
+        XCTAssertEqual(document.orderedPages.map(\.recipe), [first, corrected])
+        XCTAssertTrue(document.orderedPages.allSatisfy { $0.hasSource && $0.ocr == nil })
+    }
+
     @MainActor func testCameraProofUsesStagedEXIFFocalLengthAndMatchesFullResolutionSave() async throws {
         let services = try AppServices.makeEphemeral()
         defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
@@ -565,5 +612,86 @@ extension PDFBindingTests {
         ScanProcessor.removeExports(for: [a.id])
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(first.first).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(third.first).path))
+    }
+}
+
+extension PDFBindingTests {
+    func testSharingEstimatesNeverUpscaleAndParseDecimalMegabytes() {
+        XCTAssertEqual(ExportSizeEstimate.limitBytes("1.25"), 1_250_000)
+        XCTAssertEqual(ExportSizeEstimate.limitBytes(" 0,5 "), 500_000)
+        XCTAssertEqual(ExportSizeEstimate.limitBytes("0.000001"), 1)
+        for value in ["", "0", "-1", "1.", "1.2.3", "1e5", "NaN", "0.0000001", "9999999999999999999"] {
+            XCTAssertNil(ExportSizeEstimate.limitBytes(value), value)
+        }
+        let original = ExportSizeEstimate.dimensions(width: 5400, height: 2700, format: .jpg, compression: .low)
+        XCTAssertEqual(original.width, 5400)
+        let small = ExportSizeEstimate.dimensions(width: 900, height: 500, format: .png,
+                                                  compression: .high, pngResolution: .compact)
+        XCTAssertEqual(small.width, 900)
+        XCTAssertEqual(small.height, 500)
+        let balanced = ExportSizeEstimate.dimensions(width: 2000, height: 4000, format: .png,
+                                                     compression: .high, pngResolution: .standard)
+        XCTAssertEqual(balanced.width, 1400)
+        XCTAssertEqual(balanced.height, 2800)
+        for format in ExportFormat.allCases {
+            let sizes = ExportTier.allCases.map {
+                ExportSizeEstimate.bytes(width: 4200, height: 3000, format: format,
+                                         compression: $0.compression, pngResolution: $0.png)
+            }
+            XCTAssertGreaterThan(sizes[0], sizes[1])
+            XCTAssertGreaterThan(sizes[1], sizes[2])
+        }
+        XCTAssertEqual(ExportTier.balanced.candidates(limitBytes: nil), [.balanced])
+        XCTAssertEqual(ExportTier.balanced.candidates(limitBytes: 1), [.balanced, .compact])
+    }
+
+    @MainActor func testStagedExportReusesMeasuredBatchAndHonorsOverLimitConfirmation() async throws {
+        let services = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: services.store.imageStore.rootDirectory) }
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 150, height: 90)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 150, height: 90))
+        }.cgImage)
+        let a = try await services.processor.preparePage(correctedImage: image)
+        let b = try await services.processor.preparePage(correctedImage: image)
+        let first = services.assembler.append([a], to: nil, title: "甲").document
+        let second = services.assembler.append([b], to: nil, title: "乙").document
+        let sources = try XCTUnwrap(ExportPlan.sources(ids: [first.id, second.id], range: "", services: services))
+        let staging = ExportStaging()
+        defer {
+            staging.cancel()
+            if let result = staging.result { ScanProcessor.removeTemporaryExport(result.urls) }
+        }
+        let text = ExportPlan(sources: sources, range: "", format: .pdf, pageSize: .a4, tier: .balanced,
+                              limit: nil, searchable: true, password: nil)
+        staging.update(text, services: services)
+        try await Task.sleep(for: .milliseconds(370))
+        XCTAssertNil(staging.staged)
+        XCTAssertFalse(staging.recognizing)
+        let plan = ExportPlan(sources: sources, range: "", format: .pdf, pageSize: .a4, tier: .balanced,
+                              limit: 1, searchable: false, password: "sample")
+        staging.update(plan, services: services)
+        for _ in 0..<400 {
+            if staging.staged != nil || staging.previewFailed { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let measured = try XCTUnwrap(staging.staged)
+        XCTAssertEqual(measured.files.count, 2)
+        XCTAssertEqual(measured.totalBytes, measured.files.reduce(Int64(0)) { $0 + $1.bytes })
+        XCTAssertEqual(staging.measurements.count, 2)
+        XCTAssertEqual(measured.totalBytes, try XCTUnwrap(staging.measurements.values.min()))
+        XCTAssertTrue(staging.exceedsLimit)
+        XCTAssertTrue(measured.urls.allSatisfy { PDFDocument(url: $0)?.isEncrypted == true })
+        XCTAssertNil(first.pages.first?.ocr)
+        XCTAssertNil(second.pages.first?.ocr)
+        staging.submit(plan, services: services)
+        XCTAssertTrue(staging.confirmOverLimit)
+        XCTAssertNil(staging.result)
+        staging.present(plan, services: services, overrideLimit: true)
+        XCTAssertEqual(staging.result?.id, measured.id)
+        XCTAssertEqual(staging.result?.urls, measured.urls)
+        XCTAssertNil(staging.staged)
+        staging.cancel()
+        XCTAssertTrue(measured.urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
     }
 }

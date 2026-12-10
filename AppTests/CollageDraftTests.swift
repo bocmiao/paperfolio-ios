@@ -132,6 +132,37 @@ final class CollageDraftTests: XCTestCase {
         }
     }
 
+    @MainActor func testReviewColourAndAdjustmentsUseTheSavedPageRendererWithoutMutatingOriginal() async throws {
+        let app = try AppServices.makeEphemeral()
+        defer { try? FileManager.default.removeItem(at: app.store.imageStore.rootDirectory) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let size = CGSize(width: 320, height: 400)
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(white: 0.82, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.systemRed.setFill()
+            context.fill(CGRect(x: 54, y: 50, width: 190, height: 42))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 35, y: 130, width: 201, height: 5))
+        }.cgImage)
+        let source = try await app.processor.previewScan(source: image, focalLength35mm: nil, quad: .fullFrame)
+        let codec = ImageCodec()
+        let original = try codec.pngData(source)
+        var recipe = ScanQuality.standard.scanRecipe
+        recipe.filter = .grayscale
+        recipe.adjustments.brightness = .standard
+        recipe.adjustments.contrast = .light
+        let proof = try await app.processor.previewScanStyle(source, recipe: recipe)
+        let expected = try PageRenderer().render(source, recipe: recipe)
+        XCTAssertEqual(try codec.pngData(proof), try codec.pngData(expected))
+        XCTAssertNotEqual(try codec.pngData(proof), original)
+        XCTAssertEqual(try codec.pngData(source), original)
+        let reset = try await app.processor.previewScanStyle(source, recipe: ScanQuality.standard.scanRecipe)
+        XCTAssertEqual(try codec.pngData(reset), original)
+    }
+
     @MainActor func testFoldedSpreadSurvivesImportBackupAndSingleImageExport() async throws {
         let app = try AppServices.makeEphemeral()
         let files = app.store.imageStore

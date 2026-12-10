@@ -7,8 +7,7 @@ struct VisionKitCaptureFlow: View {
     let onFinished: (ScanDocument?) -> Void
 
     @Environment(AppServices.self) private var services
-    @AppStorage("scanQuality") private var scanQuality: ScanQuality = .standard
-    @State private var batchQuality: ScanQuality = .standard
+    @State private var batchRecipe = ScanPreferences.defaultRecipe
     @State private var opensSystemCamera = false
     @State private var isReviewing = false
     @State private var pages = CameraPageQueue()
@@ -45,7 +44,7 @@ struct VisionKitCaptureFlow: View {
         if isFinished {
             Color.clear
         } else if isReviewing {
-            CaptureBatchReview(pages: pages, draft: draft, quality: batchQuality, targetDocument: targetDocument,
+            CaptureBatchReview(pages: pages, draft: draft, quality: batchRecipe.captureQuality ?? .standard, targetDocument: targetDocument,
                                onCancel: discard, onSaved: { document in
                 Haptics.success()
                 finish(document)
@@ -54,11 +53,10 @@ struct VisionKitCaptureFlow: View {
             ContentUnavailableView {
                 Label("系统文稿扫描", systemImage: "document.viewfinder")
             } description: {
-                Text("本批页面使用同一清晰度。拍摄完成后，可在系统已裁好的范围内继续调整。")
+                Text("本批使用同一风格和清晰度。完成后可逐页更改，也可在系统已裁好的范围内调整边界。")
             } actions: {
-                ScanQualityMenu(selection: $scanQuality)
+                ScanBatchControls(recipe: $batchRecipe)
                 Button("开始扫描") {
-                    batchQuality = scanQuality
                     opensSystemCamera = true
                 }
                 .buttonStyle(.borderedProminent)
@@ -84,7 +82,6 @@ struct VisionKitCaptureFlow: View {
         #if DEBUG
         guard SampleScanPage.isEnabled else { return nil }
         return {
-            batchQuality = scanQuality
             if let image = SampleScanPage.make() { beginReview(CapturedImageQueue(count: 1) { _ in image }) }
         }
         #else
@@ -95,7 +92,7 @@ struct VisionKitCaptureFlow: View {
     private func beginReview(_ images: CapturedImageQueue) {
         guard !isReviewing, !isFinished else { return }
         guard images.count > 0 else { finish(nil); return }
-        pages.addSystemPages(images, processor: services.processor)
+        pages.addSystemPages(images, processor: services.processor, recipe: batchRecipe)
         isReviewing = true
     }
 

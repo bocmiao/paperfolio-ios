@@ -115,6 +115,18 @@ actor ScanProcessor {
         return try corrector.correct(source, to: quad, focalLength35mm: focalLength35mm, maxDimension: limit)
     }
 
+    /// Both sides of the comparison share the same perspective correction. Reuse the
+    /// bounded upright image when a user tries another style or changes its strength.
+    #if hasAttribute(concurrent)
+    @concurrent
+    #endif
+    nonisolated func previewScanStyle(_ corrected: CGImage, recipe: PageRenderRecipe) async throws -> CGImage {
+        try Task.checkCancellation()
+        let rendered = try renderer.render(corrected, recipe: recipe)
+        try Task.checkCancellation()
+        return rendered
+    }
+
     // MARK: Import
 
     /// Detects the quad using a bounded preview and retains the original photo or selected TIFF
