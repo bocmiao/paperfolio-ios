@@ -38,6 +38,7 @@ struct PhotographicTreatmentTests {
             return (l + 18, l, l - 30)
         }
         try #require(result.kind == .mixed)
+        #expect(result.tintedStock)
         #expect(result.mask[58 * 160 + 120] == 255)
         #expect(result.mask[49 * 160 + 33] == 0)
         #expect(result.mask[105 * 160 + 120] == 0)
@@ -54,6 +55,7 @@ struct PhotographicTreatmentTests {
         }
         let page = try mask(pixels: sample)
         #expect(page.kind == .document)
+        #expect(page.tintedStock)
         let small = try mask(faces: [face], pixels: sample)
         try #require(small.kind == .mixed)
         #expect(small.mask[42 * 160 + 116] == 255)

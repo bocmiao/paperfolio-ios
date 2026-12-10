@@ -63,15 +63,20 @@ public struct FilterEngine: Sendable {
         } else {
             normalised = try color(image)
         }
-        let space = image.rgbOutputColorSpace
-        let width = image.width, height = image.height, stride = image.width * 4
+        return try rasterDetail(normalised, space: image.rgbOutputColorSpace, pencil: pencil,
+                                extra: additionalSharpness.rawValue, tintedStock: false)
+    }
+
+    func rasterDetail(_ normalised: CIImage, space: CGColorSpace, pencil: Bool,
+                      extra: Int, tintedStock: Bool) throws -> CGImage {
+        let width = Int(normalised.extent.width), height = Int(normalised.extent.height), stride = width * 4
         var data = Data(count: stride * height)
         try data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
             guard let start = bytes.baseAddress else { throw FlatlyCoreError.invalidImage }
             CIContextProvider.shared.render(normalised, toBitmap: start, rowBytes: stride,
                                             bounds: normalised.extent, format: .RGBA8, colorSpace: space)
             try DocumentDetailRaster.apply(bytes.bindMemory(to: UInt8.self), width: width, height: height,
-                                           pencil: pencil, extra: additionalSharpness.rawValue)
+                                           pencil: pencil, extra: extra, tintedStock: tintedStock)
         }
         let result = CIImage(bitmapData: data, bytesPerRow: stride, size: normalised.extent.size,
                              format: .RGBA8, colorSpace: space)

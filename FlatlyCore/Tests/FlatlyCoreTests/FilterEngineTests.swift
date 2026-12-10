@@ -6,6 +6,35 @@ import CoreGraphics
 struct FilterEngineTests {
     let engine = FilterEngine()
 
+    @Test func tintedStockPreservesFaintRedInkAndDoesNotColourCrossingText() throws {
+        let width = 121, height = 80
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = 4 * (y * width + x)
+                let colour: (UInt8, UInt8, UInt8)
+                if x == 55 { colour = (77, 77, 77) }
+                else if (41...70).contains(x) { colour = (211, 171, 170) }
+                else if x > 94 { colour = (245, 214, 190) }
+                else { colour = (199, 185, 166) }
+                rgba[p] = colour.0
+                rgba[p+1] = colour.1
+                rgba[p+2] = colour.2
+            }
+        }
+        try rgba.withUnsafeMutableBufferPointer {
+            try DocumentDetailRaster.apply($0, width: width, height: height, pencil: false,
+                                            extra: 0, tintedStock: true)
+        }
+        for y in 0..<height {
+            let red = (y * width + 48) * 4, ink = (y * width + 55) * 4
+            #expect(Int(rgba[red]) - Int(rgba[red+1]) >= 40)
+            #expect(rgba[red] < 235 && rgba[ink] < 77)
+            #expect(rgba[ink] == rgba[ink+1] && rgba[ink+1] == rgba[ink+2])
+            #expect(rgba[(y * width + 100) * 4] <= 250)
+        }
+    }
+
     @Test func faintGraphiteAndSaturatedInkAreKeptWithoutMarkingPaper() throws {
         let w = 101, h = 29
         var src = [UInt8](repeating: 255, count: w * h * 4)

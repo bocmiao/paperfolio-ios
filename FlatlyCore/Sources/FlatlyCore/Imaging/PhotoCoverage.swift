@@ -9,8 +9,9 @@ struct PhotoCoverage: Sendable {
     let width: Int
     let height: Int
     let mask: [UInt8]
-    static let document = PhotoCoverage(kind: .document, width: 0, height: 0, mask: [])
-    static let photograph = PhotoCoverage(kind: .photograph, width: 0, height: 0, mask: [])
+    let tintedStock: Bool
+    static let document = PhotoCoverage(kind: .document, width: 0, height: 0, mask: [], tintedStock: false)
+    static let photograph = PhotoCoverage(kind: .photograph, width: 0, height: 0, mask: [], tintedStock: false)
 
     /// Face rectangles, when available, are upright normalized bounds converted
     /// to the *unrotated* thumbnail's top-left coordinate system.
@@ -109,7 +110,10 @@ struct PhotoCoverage: Sendable {
         } else {
             prints = try photoPrints(tones, width: width, height: height, cutoff: 211, printed: false)
         }
-        guard !boxes.isEmpty || core.count >= 3 || !prints.isEmpty else { return .document }
+        let tinted = printed && fullColour
+        guard !boxes.isEmpty || core.count >= 3 || !prints.isEmpty else {
+            return PhotoCoverage(kind: .document, width: 0, height: 0, mask: [], tintedStock: tinted)
+        }
         var mask = [UInt8](repeating: 0, count: n)
         for rect in prints {
             for y in max(0,Int(rect.minY) - 3)..<min(height,Int(rect.maxY) + 3) {
@@ -156,7 +160,7 @@ struct PhotoCoverage: Sendable {
                 }
             }
         }
-        return PhotoCoverage(kind: .mixed, width: width, height: height, mask: mask)
+        return PhotoCoverage(kind: .mixed, width: width, height: height, mask: mask, tintedStock: tinted)
     }
 
     /// A stroke has similar, lighter neighbours on opposite sides. Count it

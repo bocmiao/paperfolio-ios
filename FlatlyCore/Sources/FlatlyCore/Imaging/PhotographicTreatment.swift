@@ -59,14 +59,24 @@ enum PhotographicTreatment {
 
     static func render(source: CGImage, filter: ScanFilter, adjustments: PageAdjustments,
                        coverage: PhotoCoverage, paper: () throws -> CGImage) throws -> CGImage {
-        guard coverage.kind != .document else { return try paper() }
+        guard coverage.kind != .document || coverage.tintedStock else { return try paper() }
         try Task.checkCancellation()
         let natural = try photo(source, filter: filter, adjustments: adjustments)
         let space = filter == .grayscale ? CIContextProvider.sRGB : source.rgbOutputColorSpace
-        if coverage.kind == .photograph {
+        if coverage.kind == .photograph || (coverage.tintedStock && filter != .enhanceAndSharpen) {
             return try CIContextProvider.render(natural, colorSpace: space)
         }
-        let document = try paper()
+        // Dividing a coloured form by estimated paper white erases pale ink,
+        // and can blow out a low-contrast portrait missed by Vision. Start from
+        // the bounded photographic curve and recover local print detail instead.
+        let document: CGImage
+        if coverage.tintedStock {
+            document = try FilterEngine().rasterDetail(natural, space: space, pencil: false,
+                                                        extra: adjustments.sharpness.rawValue, tintedStock: true)
+            if coverage.kind == .document { return document }
+        } else {
+            document = try paper()
+        }
         try Task.checkCancellation()
         guard let provider = CGDataProvider(data: Data(coverage.mask) as CFData),
               let bitmap = CGImage(width: coverage.width, height: coverage.height, bitsPerComponent: 8,

@@ -5,7 +5,7 @@ import Foundation
 /// independent of scan direction. Extra storage is bounded by a few scanlines.
 enum DocumentDetailRaster {
     static func apply(_ pixels: UnsafeMutableBufferPointer<UInt8>, width: Int, height: Int,
-                      pencil: Bool, extra: Int) throws {
+                      pencil: Bool, extra: Int, tintedStock: Bool = false) throws {
         guard width > 0, height > 0, width <= pixels.count / 4 / height else {
             throw FlatlyCoreError.invalidImage
         }
@@ -67,6 +67,23 @@ enum DocumentDetailRaster {
                 let darken = tone[value] + ink - lift
                 let r = Int(pixels[p]), g = Int(pixels[p + 1]), b = Int(pixels[p + 2])
                 let minimum = min(r, g, b), maximum = max(r, g, b)
+                if tintedStock {
+                    // The input already has the photo curve. Lift mid-light stock
+                    // gradually, and darken only the ink side of fine edges. Keep
+                    // the same headroom in all channels, even on pale red stamps.
+                    let stock = (value - 110) * value * (255 - value) / 86000
+                    let inkGain = min(26, ink + max(0, mean - value - 9) / 8)
+                    let change = stock + lift / 2 - inkGain
+                    let delta = max(-minimum * 3 / 4, min((255 - maximum) / 2, change))
+                    // A small chroma adjustment follows existing red ink only.
+                    // A grey stroke crossing the seal must stay grey.
+                    let red = max(0, r - max(g, b) - 16)
+                    let deepen = min((minimum + delta) / 4, min(10, red / 5))
+                    pixels[p] = UInt8(r + delta)
+                    pixels[p + 1] = UInt8(g + delta - deepen)
+                    pixels[p + 2] = UInt8(b + delta - deepen)
+                    continue
+                }
                 // Move channels together to protect the hue of stamps and marks.
                 let weight = max(56, 256 - 2 * (maximum - minimum))
                 let shift = min(minimum, value * 3 / 5, max(maximum - 255, darken * weight / 256))
