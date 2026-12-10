@@ -22,7 +22,8 @@ struct DocumentDetailView: View {
 
     @State private var isEditingPages = false
     @State private var editorRoute: EditorRoute?
-    @State private var showExport = false
+    /// Use the format itself to present the sheet. A separate Boolean could present
+    /// a stale format captured before the user tapped the Images or PDF shortcut.
     @State private var selectedExportFormat: ExportFormat?
     @State private var showMoveToFolder = false
     /// Set to start the one-tap "Share PDF".
@@ -84,8 +85,8 @@ struct DocumentDetailView: View {
                 case .studio: PageStudio(document: document)
                 }
             }
-            .sheet(isPresented: $showExport) {
-                ExportSheet(document: document, initialFormat: selectedExportFormat)
+            .sheet(item: $selectedExportFormat) { format in
+                ExportSheet(document: document, initialFormat: format)
             }
             .sheet(isPresented: $showMoveToFolder) {
                 MoveToFolderSheet(documents: [document])
@@ -263,8 +264,7 @@ struct DocumentDetailView: View {
                     .disabled(pages.isEmpty)
                     .accessibilityIdentifier("document.sharePDF")
                     Button {
-                        selectedExportFormat = nil
-                        showExport = true
+                        selectedExportFormat = ScanPreferences.outputFormat
                     } label: {
                         Label("Export Options…", systemImage: "slider.horizontal.3")
                     }
@@ -287,7 +287,7 @@ struct DocumentDetailView: View {
 
     @ViewBuilder private func documentActions(_ pages: [ScanPage]) -> some View {
         Button {
-            openExport(.jpg)
+            selectedExportFormat = .jpg
         } label: {
             Label("Images", systemImage: "photo.on.rectangle")
         }
@@ -299,7 +299,7 @@ struct DocumentDetailView: View {
         .accessibilityLabel("拼图")
         .accessibilityIdentifier("document.collage")
         Button {
-            openExport(.pdf)
+            selectedExportFormat = .pdf
         } label: {
             Label("PDF", systemImage: "doc.richtext")
         }
@@ -341,11 +341,6 @@ struct DocumentDetailView: View {
                 .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
         }
-    }
-
-    private func openExport(_ format: ExportFormat) {
-        selectedExportFormat = format
-        showExport = true
     }
 
     private var renameButton: some View {
